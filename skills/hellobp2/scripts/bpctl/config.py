@@ -34,6 +34,16 @@ CF_CONFIG_PATH = Path.home() / ".cloudflare" / "config"
 LOCAL_CONFIG_NAME = "bpctl.json"
 # Where per-account credential files live; see CREDENTIALS.md.
 PROFILE_DIR = Path.home() / ".hellobp"
+# bpctl's own files in that folder, which are not BytePlus accounts.
+_NOT_ACCOUNTS = {"cloudflare-profiles.json", "cloudflare-tokens.json"}
+
+
+def account_files() -> list:
+    """BytePlus account files under PROFILE_DIR, by path, sorted."""
+    if not PROFILE_DIR.is_dir():
+        return []
+    return sorted(p for p in PROFILE_DIR.glob("*.json")
+                  if p.name not in _NOT_ACCOUNTS and not p.name.startswith("."))
 
 # The official SDK reads BYTEPLUS_ACCESSKEY / BYTEPLUS_SECRETKEY. The
 # underscored spellings are what people actually type. Accept both.
@@ -52,6 +62,19 @@ def _first_env(names: tuple) -> str | None:
         if value and value.strip():
             return value.strip()
     return None
+
+
+def _flag(value) -> bool:
+    """
+    The read-only flag fails closed: once the key is present, anything other
+    than a clear "no" counts as yes. A typo such as "ture" must not leave an
+    account writable that its owner meant to lock.
+    """
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() not in ("0", "false", "no", "off", "")
 
 
 def _load_json(path: Path) -> dict:
@@ -82,6 +105,10 @@ class Credentials:
     secret_key: str = ""
     region: str = DEFAULT_REGION
     session_token: str | None = None
+    # Set by "read_only": true in the account file. Enforced by guard.py on
+    # every live write, whatever flags the caller passes.
+    read_only: bool = False
+    read_only_source: str | None = None
     # Where each value came from, for `bpctl whoami`. Diagnosing "wrong
     # account" is otherwise guesswork when several sources are in play.
     sources: dict = None
@@ -105,14 +132,14 @@ class Credentials:
         # Lead with the per-account file: it is the shape that survives having
         # more than one customer's keys on a machine, and an env export leaks
         # into every process started from that shell.
-        profiles = sorted(PROFILE_DIR.glob("*.json")) if PROFILE_DIR.is_dir() else []
+        profiles = account_files()
         if profiles:
             available = "\n".join(f"    --config {p}" for p in profiles)
             found = f"Account files already on this machine:\n{available}\n\n"
         else:
             found = (
                 f"Create one per account under {PROFILE_DIR}/ as\n"
-                '    {"access_key": "...", "secret_key": "...", "region": "ap-southeast-1"}\n'
+                '    {"access_key": "...", "secret_key": "...", "region": "singapore"}\n'
                 "\n"
             )
         raise SystemExit(
@@ -134,6 +161,8 @@ class Credentials:
             f"  secret key : {mask(self.secret_key)}   [{self.sources.get('secret_key', '-')}]",
             f"  region     : {self.region}   [{self.sources.get('region', 'default')}]",
         ]
+        if self.read_only:
+            lines.append(f"  read-only  : yes   [{self.read_only_source}]")
         if self.session_token:
             lines.append(
                 f"  sts token  : {mask(self.session_token)}   "
@@ -226,6 +255,10 @@ def load_credentials(
         creds.region = DEFAULT_REGION
         creds.sources["region"] = "default"
 
+    if _flag(local_file.get("read_only")) or _flag(nested.get("read_only")):
+        creds.read_only = True
+        creds.read_only_source = str(local_path)
+
     return creds
 
 
@@ -233,6 +266,11 @@ def load_credentials(
 class CloudflareCredentials:
     api_token: str = ""
     sources: dict = None
+    read_only: bool = False
+    read_only_source: str | None = None
+    profile: str | None = None
+    problem: str | None = None
+    ignored: list = None          # ambient tokens skipped because profiles are saved
 
     def __post_init__(self):
         if self.sources is None:
@@ -243,6 +281,8 @@ class CloudflareCredentials:
         return bool(self.api_token)
 
     def require(self) -> None:
+        if self.problem:
+            raise SystemExit(f"bpctl: {self.problem}")
         if self.complete:
             return
         raise SystemExit(
@@ -253,6 +293,10 @@ class CloudflareCredentials:
             "\n"
             f"or write {CF_CONFIG_PATH} as {{\"api_token\": \"...\"}}.\n"
             "\n"
+            "or, for several tokens, save each under a name (in a terminal):\n"
+            "    bpctl cf-token add <name>\n"
+            "and pick one with --cf-profile <name>.\n"
+            "\n"
             "Create one at https://dash.cloudflare.com/profile/api-tokens.\n"
             "Scope it to the zones you need: Zone:DNS:Edit is enough to publish\n"
             "DCV validation records; Zone:Read plus Zone Settings:Read covers\n"
@@ -260,21 +304,69 @@ class CloudflareCredentials:
         )
 
     def describe(self) -> str:
+        if self.problem:
+            return f"  api token  : -   [{self.problem}]"
         return f"  api token  : {mask(self.api_token)}   [{self.sources.get('api_token', '-')}]"
 
 
-def load_cloudflare_credentials(*, api_token: str | None = None, config_path: str | None = None):
-    """Resolve a Cloudflare token: explicit arg -> env -> ~/.cloudflare/config -> ./bpctl.json."""
+def load_cloudflare_credentials(*, api_token: str | None = None, config_path: str | None = None,
+                                profile: str | None = None):
+    """
+    Resolve a Cloudflare token.
+
+    A named profile (``profile`` or $HELLOBP_CF_PROFILE) wins over everything
+    but an explicit token. Otherwise: argument -> account file / env /
+    ~/.cloudflare/config (as before) -> the default saved profile.
+    """
+    from . import cftokens
+
     local_name = Path(config_path) if config_path else Path.cwd() / LOCAL_CONFIG_NAME
-    cf_file = _load_json(CF_CONFIG_PATH)
     local_file = _load_json(local_name)
     nested = local_file.get("cloudflare") if isinstance(local_file.get("cloudflare"), dict) else {}
+    account_read_only = _flag(local_file.get("read_only")) or _flag(nested.get("read_only"))
+
+    def from_profile(name: str, origin: str) -> CloudflareCredentials:
+        creds = CloudflareCredentials(profile=name)
+        meta = cftokens.info(name)
+        if meta is None:
+            known = ", ".join(cftokens.names()) or "none saved yet"
+            creds.problem = f"no Cloudflare profile named {name!r} (saved profiles: {known})"
+            return creds
+        token = cftokens.get_token(name)
+        if not token:
+            creds.problem = f"Cloudflare profile {name!r} has no readable token; re-add it with `bpctl cf-token add {name}`"
+            return creds
+        creds.api_token = token
+        creds.sources["api_token"] = f"profile {name} ({origin})"
+        if _flag(meta.get("read_only")):
+            creds.read_only, creds.read_only_source = True, f"Cloudflare profile {name}"
+        if account_read_only:
+            creds.read_only, creds.read_only_source = True, str(local_name)
+        return creds
+
+    explicit = (api_token or "").strip() or None
+    chosen = (profile or "").strip() or os.environ.get(cftokens.PROFILE_ENV, "").strip() or None
+    if chosen and not explicit:
+        return from_profile(chosen, "selected" if profile else cftokens.PROFILE_ENV)
+
+    cf_file = _load_json(CF_CONFIG_PATH)
 
     named = ((nested.get("api_token") or "").strip() or None, str(local_name))
     ambient = [
         (_first_env(_CF_TOKEN_VARS), "env"),
         ((cf_file.get("api_token") or cf_file.get("token") or "").strip() or None, str(CF_CONFIG_PATH)),
     ]
+    # Once the owner has saved named tokens, those are the only tokens in play:
+    # a token left in the environment or in ~/.cloudflare/config (say, an
+    # edit-everything token from some other job) must not quietly win over them.
+    # That includes a token typed into an account file: the saved profiles are
+    # the whole list.
+    if cftokens.names():
+        skipped = [origin for value, origin in [*ambient, named] if value]
+        ambient, named = [], (None, named[1])
+    else:
+        skipped = []
+
     # Same rule as the BytePlus keys: a named config file wins over the ambient
     # ones, so one file per account switches both halves together.
     if config_path:
@@ -288,6 +380,21 @@ def load_cloudflare_credentials(*, api_token: str | None = None, config_path: st
             creds.api_token = value
             creds.sources["api_token"] = origin
             break
+    if not creds.api_token:
+        default = cftokens.load_index()["default"]
+        if default:
+            chosen_creds = from_profile(default, "default")
+            chosen_creds.ignored = skipped
+            return chosen_creds
+        if cftokens.names():
+            creds.problem = ("Cloudflare tokens are saved but none is the default — pass --cf-profile "
+                             f"({', '.join(cftokens.names())})")
+    creds.ignored = skipped
+    # One account file governs both halves: read-only there means read-only
+    # on Cloudflare too.
+    if account_read_only:
+        creds.read_only = True
+        creds.read_only_source = str(local_name)
     return creds
 
 

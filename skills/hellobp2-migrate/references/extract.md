@@ -13,9 +13,26 @@ bpctl cf get /accounts/<account_id>/tokens/verify     # account-scoped tokens
 `result.status` should be `active`. A 401 or 403 here means the token itself is
 wrong — stop and say so, because nothing below will work.
 
-Permissions for a full extraction: **Zone:Read, Zone Settings:Read, DNS:Read,
-Page Rules:Read, Firewall Services:Read, Zone WAF:Read**. Add **DNS:Edit** only
-for publishing certificate validation records or cutting DNS over.
+**Verify doesn't list permissions**, and neither does anything else a read-only
+token can call. Never state that a token has or lacks a permission (DNS:Edit
+included) unless a call actually failed for that reason. Say instead which
+permissions the later stages need, and that they will show up as a 403 when
+those stages run.
+
+For the whole migration, one token should have **Read** on everything below
+plus **DNS:Edit** (certificate validation records) — and no other
+Edit. Permissions for a full extraction: **Zone:Read, Zone Settings:Read, DNS:Read,
+Page Rules:Read, Firewall Services:Read, Zone WAF:Read, Bot Management:Read,
+SSL and Certificates:Read, Email Routing Rules:Read**, plus the account
+permissions **Account Filter Lists:Read** and **Account Rulesets:Read** (lists
+and Bulk Redirects). Add **DNS:Edit** only for publishing certificate validation
+records or cutting DNS over — which a full migration does.
+
+> **Account-owned tokens can't read Page Rules.** Cloudflare answers `1011 Page
+> Rules endpoint does not support account owned tokens`. Which verify call
+> succeeded above tells you the token's owner. With an account-owned token,
+> record Page Rules as **not read** and suggest a user-owned token (My Profile →
+> API Tokens) with Page Rules:Read — never treat it as "no page rules".
 
 ## 2. Find the zone id
 
@@ -31,16 +48,34 @@ Read every section **independently**: one permission error must not stop the
 rest. Record the failure and carry on.
 
 Cloudflare paginates with `-q per_page=<n> -q page=<n>`. Keep reading while
-`result_info.page < result_info.total_pages`.
+`result_info.page < result_info.total_pages` — or let `--all` do it.
+
+**Save every section straight to a file; don't copy API data by hand.**
+
+```bash
+bpctl cf get /zones/<id>/dns_records --all --out migration/<zone>/raw/dns_records.json
+bpctl cf get /zones/<id>/rulesets/phases/http_request_cache_settings/entrypoint \
+    --out migration/<zone>/raw/phase-http_request_cache_settings.json
+bpctl call cdn ListCdnDomains --all --out migration/<zone>/raw/byteplus_cdn_domains.json
+```
+
+Each call prints only a receipt (`saved_to`, `items`, `bytes`). In
+`inventory.json`, point each section at its file (`"dns_records":
+"raw/dns_records.json"`) instead of pasting the data, and open the files with
+Read or Grep when planning. Values copied by hand get mangled, and long ones
+(DKIM keys, 255-character TXT records) get dropped.
 
 | Section | Call | Keep |
 |---|---|---|
-| Zone | `GET /zones/<id>` | id, name, status, plan.name, name_servers, original_name_servers, paused |
-| DNS records | `GET /zones/<id>/dns_records` — paginate, `per_page=100` | type, name, content, ttl, proxied, priority |
+| Zone | `GET /zones/<id>` | id, name, status, plan.name, **account.id**, name_servers, original_name_servers, paused |
+| DNS records | `GET /zones/<id>/dns_records` — paginate, `per_page=100` | type, name, content, **data** (SRV, CAA and other structured types), ttl, proxied, priority |
 | SSL mode | `GET /zones/<id>/settings/ssl` | `result.value` |
 | Zone settings | `GET /zones/<id>/settings -q per_page=200` | build `by_id` as `{id: value}` for every item |
-| Page rules | `GET /zones/<id>/pagerules` | as returned |
-| Legacy firewall rules | `GET /zones/<id>/firewall/rules` | as returned |
+| Page rules | `GET /zones/<id>/pagerules` | as returned — see the account-token note above |
+| Legacy firewall rules | `GET /zones/<id>/firewall/rules` | as returned. **Retired by Cloudflare in 2025** — an error saying the API is deprecated or no longer available is a note, not a failure |
+| IP access rules | `GET /zones/<id>/firewall/access_rules/rules` — paginate | mode, configuration.target, configuration.value, notes |
+| User-Agent blocking | `GET /zones/<id>/firewall/ua_rules` — paginate | mode, configuration.value, paused, description |
+| Zone Lockdown | `GET /zones/<id>/firewall/lockdowns` — paginate | urls, configurations, paused, description |
 | Rulesets | `GET /zones/<id>/rulesets` | entries with `kind == "zone"` only |
 | Ruleset phases | `GET /zones/<id>/rulesets/phases/<phase>/entrypoint` | the ruleset, keyed by phase |
 | Workers routes | `GET /zones/<id>/workers/routes` | pattern, script |
@@ -51,7 +86,11 @@ Cloudflare paginates with `-q per_page=<n> -q page=<n>`. Keep reading while
 | Managed headers | `GET /zones/<id>/managed_headers` | ids of enabled request and response headers |
 | Healthchecks | `GET /zones/<id>/healthchecks` | name, address, type, path, interval |
 | Waiting rooms | `GET /zones/<id>/waiting_rooms` | name, host, path |
-| Bot management | `GET /zones/<id>/bot_management` | fight_mode, enable_js, score_threshold, sbfm_* |
+| Bot management | `GET /zones/<id>/bot_management` | fight_mode, enable_js, ai_bots_protection, is_robots_txt_managed, sbfm_* |
+| Leaked credential checks | `GET /zones/<id>/leaked-credential-checks` | enabled |
+| Authenticated Origin Pulls | `GET /zones/<id>/origin_tls_client_auth/settings` | enabled — **the origin will refuse BytePlus when true** |
+| security.txt | `GET /zones/<id>/security-center/securitytxt` | enabled |
+| Email Routing | `GET /zones/<id>/email/routing` and `/email/routing/rules` | enabled, status; rule matchers and actions (no addresses needed) |
 | DNSSEC | `GET /zones/<id>/dnssec` | status, ds, algorithm |
 | Cache Reserve | `GET /zones/<id>/cache/cache_reserve` | value |
 | Snippets | `GET /zones/<id>/snippets` | name, enabled |
@@ -62,8 +101,39 @@ Cloudflare paginates with `-q per_page=<n> -q page=<n>`. Keep reading while
 | Access apps | `GET /zones/<id>/access/apps` | name, domain, type |
 | Argo | `GET /zones/<id>/argo/smart_routing` and `/argo/tiered_caching` | `result.value` |
 
-Network Error Logging is an ordinary zone setting — read it from `by_id.nel`
-rather than making a separate call.
+### Account-level sections
+
+Use the zone's `account.id`.
+
+| Section | Call | Keep |
+|---|---|---|
+| Lists | `GET /accounts/<account_id>/rules/lists`, then `GET /accounts/<account_id>/rules/lists/<list_id>/items` for each — paginate with `-q cursor=<result_info.cursors.after>` | name, kind, items. Needed to resolve `$name` in rule expressions |
+| Bulk Redirects | `GET /accounts/<account_id>/rulesets/phases/http_request_redirect/entrypoint` | the rules; then keep the items of each list they reference whose `source_url` host is in this zone |
+
+### Already on BytePlus
+
+One BytePlus read, so the plan doesn't recreate what's already there:
+
+```bash
+bpctl call cdn ListCdnDomains --all
+```
+
+Keep each domain's name and `Cname` as `byteplus.cdn_domains`.
+
+### Settings the bulk list leaves out
+
+`GET /zones/<id>/settings` does **not** return every setting. Read these one
+at a time and add each to `zone_settings.by_id` under its own name:
+
+```bash
+bpctl cf get /zones/<id>/settings/nel                       # Network Error Logging
+bpctl cf get /zones/<id>/settings/speed_brain
+bpctl cf get /zones/<id>/settings/fonts                     # Cloudflare Fonts
+bpctl cf get /zones/<id>/settings/origin_max_http_version   # origin HTTP/2
+```
+
+Keep `result.value`. A 400 or 404 on one of them means not on this plan —
+note it. Skipping these drops four features from the report without a trace.
 
 ### Ruleset phases
 
@@ -74,9 +144,12 @@ Read these, each at `/rulesets/phases/<phase>/entrypoint`:
 `http_request_cache_settings` · `http_request_origin` ·
 `http_request_late_transform` · `http_config_settings` · `http_ratelimit` ·
 `http_custom_errors` · `http_request_sanitize` ·
-`http_response_firewall_managed` · `http_request_sbfm` ·
-`http_log_custom_fields` · `http_request_snippets` ·
+`http_response_firewall_managed` · `http_log_custom_fields` ·
 `http_response_compression` · `http_request_firewall_managed` · `ddos_l7`
+
+Super Bot Fight Mode and Snippets are **not** read here — Cloudflare answers
+`unknown phase` for them at the zone entrypoint. They come from the bot
+management and snippets calls above.
 
 > **The path ends in `/entrypoint`.** HelloBP v1 left it off, which makes every
 > phase look empty. A **404 on an entrypoint means the phase has no rules** —
@@ -87,18 +160,25 @@ Read these, each at `/rulesets/phases/<phase>/entrypoint`:
 | Response | Meaning | Record as |
 |---|---|---|
 | 404 on a ruleset phase | no rules in that phase | note |
-| 403 or 404 on Argo | no Argo subscription | note |
+| `unknown phase` on a ruleset phase | that phase doesn't exist at zone level | note — never an error |
+| 403 or 404 on Argo, or `1015` "not authorized to access this setting" | no Argo subscription (paid) | note — not in use |
 | 400, 403 or 404 on an optional product | not in use, or not on this plan | note |
+| retired API (legacy firewall rules, `rate_limits`) says deprecated / unavailable | Cloudflare removed it | note |
+| `1011` on page rules | account-owned token | error — "not read: needs a user-owned token" |
 | anything else | a real failure | error, with the permission that fixes it |
 
 Optional products: Workers routes, waiting rooms, healthchecks, custom
 hostnames, certificate packs, universal SSL, load balancers, managed headers,
 bot management, DNSSEC, Cache Reserve, snippets, Logpush, Page Shield, Spectrum,
-Zaraz, Access.
+Zaraz, Access, leaked credential checks, security.txt, Email Routing.
 
 Pair each error with its fix: DNS → DNS:Read · SSL mode or settings → Zone
 Settings:Read · page rules → Page Rules:Read · rulesets → Zone WAF:Read ·
-firewall rules → Firewall Services:Read · Logpush → Logs:Read.
+firewall rules, IP access rules, User-Agent rules, Zone Lockdown → Firewall
+Services:Read · bot management → Bot Management:Read · Authenticated Origin
+Pulls → SSL and Certificates:Read · Email Routing → Email Routing Rules:Read ·
+lists → Account Filter Lists:Read · Bulk Redirects → Account Rulesets:Read ·
+Logpush → Logs:Read.
 
 **Report errors before planning.** A plan built from an inventory that is
 missing DNS records or firewall rules is wrong in ways the user cannot see.
@@ -115,12 +195,15 @@ Write `inventory.json` with these top-level keys, so the mapping stage can find
 what it needs:
 
 `zone` · `dns_records` · `ssl_mode` · `zone_settings` (`{"by_id": {…}}`) ·
-`page_rules` · `firewall_rules` · `rulesets_by_phase` (`{phase: ruleset}`) ·
+`page_rules` · `firewall_rules` · `access_rules` · `ua_rules` · `lockdowns` ·
+`rulesets_by_phase` (`{phase: ruleset}`) · `account_lists` · `bulk_redirects` ·
 `argo` · `workers_routes` · `load_balancers` · `custom_hostnames` ·
 `ssl_certificate_packs` · `ssl_universal` · `managed_headers` · `healthchecks` ·
 `waiting_rooms` · `bot_management` · `dnssec` · `cache_reserve` · `snippets` ·
 `logpush_jobs` · `page_shield` · `nel` · `spectrum_apps` · `zaraz_tools` ·
-`access_apps` · `errors` · `notes`
+`access_apps` · `leaked_credential_checks` · `origin_tls_client_auth` ·
+`security_txt` · `email_routing` · `byteplus` (`{"cdn_domains": [...]}`) ·
+`errors` · `notes`
 
 ## Rules-only export
 
@@ -133,7 +216,8 @@ single JSON document with these sections:
 | `firewall_rules` | `GET /zones/<id>/firewall/rules` |
 | `rate_limits` | `GET /zones/<id>/rate_limits` — paginate |
 | `page_rules` | `GET /zones/<id>/pagerules` |
-| `transform_rules` | `http_request_transform` phase |
+| `transform_rules` | `http_request_transform`, `http_request_late_transform` and `http_response_headers_transform` phases |
+| `ua_rules`, `lockdowns`, `access_rules` | the firewall endpoints above |
 | `redirect_rules` | `http_request_dynamic_redirect` phase |
 | `managed_rules` | `http_request_firewall_managed` phase |
 

@@ -1,0 +1,158 @@
+{
+ "service": "dns",
+ "source": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-calling-an-api-with-http-requests",
+ "scraped": "2026-12-21",
+ "count": 30,
+ "actions": [
+  {
+   "name": "CreateZone",
+   "section": "Zones",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-createzone"
+  },
+  {
+   "name": "DeleteZone",
+   "section": "Zones",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-deletezone"
+  },
+  {
+   "name": "UpdateZone",
+   "section": "Zones",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-updatezone"
+  },
+  {
+   "name": "QueryZone",
+   "section": "Zones",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-queryzone"
+  },
+  {
+   "name": "ListZones",
+   "section": "Zones",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-listzones"
+  },
+  {
+   "name": "RetrieveZone",
+   "section": "Zones",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-retrievezone"
+  },
+  {
+   "name": "CheckRetrieveZone",
+   "section": "Zones",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-checkretrievezone"
+  },
+  {
+   "name": "CheckZone",
+   "section": "Zones",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-checkzone"
+  },
+  {
+   "name": "CreateRecord",
+   "section": "Records",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-createrecord"
+  },
+  {
+   "name": "DeleteRecord",
+   "section": "Records",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-deleterecord"
+  },
+  {
+   "name": "UpdateRecord",
+   "section": "Records",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-updaterecord"
+  },
+  {
+   "name": "UpdateRecordStatus",
+   "section": "Records",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-updaterecordstatus"
+  },
+  {
+   "name": "QueryRecord",
+   "section": "Records",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-queryrecord"
+  },
+  {
+   "name": "ListRecords",
+   "section": "Records",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-listrecords"
+  },
+  {
+   "name": "ListRecordSets",
+   "section": "Record Sets",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-listrecordsets"
+  },
+  {
+   "name": "UpdateRecordSet",
+   "section": "Record Sets",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-updaterecordset"
+  },
+  {
+   "name": "ListLines",
+   "section": "Lines",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-listlines"
+  },
+  {
+   "name": "ListZoneStatistics",
+   "section": "Query Metrics",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-listzonestatistics"
+  },
+  {
+   "name": "ListDomainStatistics",
+   "section": "Query Metrics",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-listdomainstatistics"
+  },
+  {
+   "name": "ListCustomLines",
+   "section": "IP-based Lines",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-listcustomlines"
+  },
+  {
+   "name": "CreateCustomLine",
+   "section": "IP-based Lines",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-createcustomline"
+  },
+  {
+   "name": "UpdateCustomLine",
+   "section": "IP-based Lines",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-updatecustomline"
+  },
+  {
+   "name": "BatchDeleteCustomLine",
+   "section": "IP-based Lines",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-batchdeletecustomline"
+  },
+  {
+   "name": "ListRecordDigestByLine",
+   "section": "IP-based Lines",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-listrecorddigestbyline"
+  },
+  {
+   "name": "UpdateBackupSchedule",
+   "section": "Backups",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-updatebackupschedule"
+  },
+  {
+   "name": "QueryBackupSchedule",
+   "section": "Backups",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-querybackupschedule"
+  },
+  {
+   "name": "ListUserZoneBackups",
+   "section": "Backups",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-listuserzonebackups"
+  },
+  {
+   "name": "CreateUserZoneBackup",
+   "section": "Backups",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-createuserzonebackup"
+  },
+  {
+   "name": "DeleteUserZoneBackup",
+   "section": "Backups",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-deleteuserzonebackup"
+  },
+  {
+   "name": "RestoreUserZoneBackup",
+   "section": "Backups",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-restoreuserzonebackup"
+  }
+ ]
+}

@@ -1,17 +1,49 @@
 ---
 name: hellobp2
 description: >
-  Work with BytePlus CDN, WAF, DNS, and SSL certificates through their OpenAPIs,
-  and migrate workloads from Cloudflare to BytePlus. Use when the user wants to
-  inspect or change BytePlus CDN domains, delivery/encryption policies, WAF
-  rules, DNS zones or records, or certificates; when they hit a BytePlus API
+  Work with BytePlus CDN, WAF, DNS, GTM (global traffic manager / load
+  balancing) and SSL certificates through their OpenAPIs, and migrate workloads
+  from Cloudflare to BytePlus. Use when the user wants to inspect or change
+  BytePlus CDN domains, delivery/encryption policies, Edge Functions, WAF rules,
+  DNS zones or records, GTM pools, or certificates; when they hit a BytePlus API
   signing or authentication error; or when they want to move a Cloudflare zone
   to BytePlus. Also use when the user names bpctl.
 argument-hint: "[domain, zone, or task]"
-allowed-tools: Bash(python3 *) Bash(bpctl *) Read Write Edit Grep Glob WebFetch
+allowed-tools: Bash(bpctl *) Bash(python3 /*scripts/bpctl.py *) Read Grep Glob WebFetch
 ---
 
-# HelloBP 2.0 — BytePlus CDN, WAF & DNS
+# HelloBP 2.0 — BytePlus CDN, WAF, DNS & GTM
+
+## Two ways in — use whichever this environment has
+
+- **MCP tools** (`hellobp_status`, `byteplus_call`, `byteplus_catalog`,
+  `cloudflare_call`, `cloudflare_profiles`, `hellobp_reference`) — present in Doubao Work, Claude
+  Desktop, Cursor and other MCP clients when the HelloBP connector is installed.
+  **If you have these tools, use them, not the shell.** Start with
+  `hellobp_status`: it says which account is in use and what the connector may
+  do. The account and the write policy are set by whoever configured the
+  connector — you cannot change them, so never try to work around a refusal.
+- **The `bpctl` CLI** — in a shell, as described below.
+
+Both are the same code with the same signing. Everything in this skill applies
+to both; where it says `bpctl call cdn X --body '{…}'`, the MCP equivalent is
+`byteplus_call {service: "cdn", action: "X", body: {…}}`.
+
+### Writes through MCP take two calls
+
+The first call to a write action returns a dry-run **preview** and, if the
+connector allows writes, a `confirm_token`. Then:
+
+1. Show the user the exact request from the preview — service, action, body.
+2. Ask for an explicit yes **for that request**. "ok", silence, or approval
+   given earlier for something else is not a yes.
+3. Only then repeat the call with identical arguments plus `confirm_token`.
+
+Never chain a preview straight into a confirmed call. A preview is not a change:
+never report anything as created, changed or migrated from a preview. If the
+connector refuses (preview-only, read-only, or destructive actions not allowed),
+tell the user that only the person who configured the connector can change it,
+and stop.
 
 BytePlus OpenAPIs cannot be called with a plain bearer token. Every request
 needs an HMAC-SHA256 signature whose credential scope changes per product, and
@@ -21,6 +53,17 @@ way: `401 SignatureDoesNotMatch`, with no clue which one it was.
 `bpctl` — bundled with this skill at `scripts/bpctl.py` — owns that problem so
 you never hand-roll a signature. Its signing is verified byte-for-byte against
 the official BytePlus SDK.
+
+**If the user asks you to write signing code**, lead with the alternatives that
+already work: `bpctl` for calls from a shell, or BytePlus's official SDK
+(`pip install byteplus-sdk`; its `SignerV4` is what bpctl is tested against)
+inside their own application. Write a signer only if they still need their own, base it on
+[references/auth.md](references/auth.md), and tell them to check its output
+against `bpctl` before trusting it.
+
+This skill's own files (`references/`, `scripts/`) may sit outside the
+session's working folders. Open them with the Read, Grep and Glob tools, not
+shell `ls`, `cat` or `grep`, which Claude Code blocks there.
 
 ## Run it
 
@@ -33,21 +76,17 @@ bpctl --version
 ```
 
 **Otherwise every command below is written as `scripts/bpctl.py`, relative to
-this skill's directory.** Resolve it to an absolute path once and reuse it, since
-your working directory is usually the user's project, not the skill:
+this skill's directory.** Run it as **one plain command with an absolute path**:
 
 ```bash
-BPCTL="$(command -v bpctl || find -L ~/.claude "$PWD" -path '*/hellobp2/scripts/bpctl.py' -print -quit 2>/dev/null)"
-[ -n "$BPCTL" ] && python3 "$BPCTL" --version || echo "bpctl not found — run install.sh, or use the direct path"
+python3 <this skill's directory>/scripts/bpctl.py whoami
 ```
 
-If that prints `bpctl 2.1.0`, you are ready. If you already know where the
-skill lives, just use the direct path.
-
-> `find` needs `-L` because the installer symlinks the skill into
-> `~/.claude/skills/`, and `-path` must name `hellobp2` specifically — the
-> `hellobp2-migrate` skill has no `scripts/` directory, so a looser pattern can
-> resolve to a file that does not exist.
+Your harness usually states the skill's base directory when it loads the skill —
+use that. Otherwise the installer's location is `~/.claude/skills/hellobp2`
+(expand `~` yourself). Keep each command to that single `python3 /abs/path ...`
+form: compound shell (`$(...)`, `;`, `&&`, pipes) is not pre-approved and will
+be stopped for a permission prompt.
 
 ## Credentials
 
@@ -79,6 +118,19 @@ Confirm with the user before the first `--live` call of a session, and state
 exactly what will be created or changed. Do not add `--live` to a command just
 because a dry run reported `"dry_run": true` — that is the tool working.
 
+### Guardrails you cannot override
+
+- `HELLOBP_READ_ONLY=1`, or `"read_only": true` in an account file, refuses
+  every live write — `--live` included. `whoami` shows it. Do not unset it or
+  edit the file to get around it; tell the user instead.
+- Every live write is recorded in `~/.hellobp/audit.jsonl` with secrets
+  redacted. `whoami` shows the path.
+- Deletes, stops, disables, unbinds and restores are **destructive**. `bpctl
+  catalog` marks them; name them as such when you ask for confirmation.
+- **In Claude Code**, the hellobp2 plugin makes every `--live` command wait for
+  the user's approval in Claude Code's own prompt. If that prompt is refused,
+  the change did not happen: say so, and do not retry it another way.
+
 ## First run against a new account
 
 ```bash
@@ -90,9 +142,22 @@ back the real shape of the disputed WAF enum fields, and writes `verified.json`,
 which every later command uses. Run it once per account. If a service fails to
 authenticate, the probe output names the causes it ruled in or out.
 
+## Finding the right action
+
+`bpctl catalog <service>` lists every documented action — 135 CDN (including
+Edge Functions, Edge KV, log delivery, shared config), 49 WAF, 30 DNS, 23 GTM —
+each marked `read`, `write` or `destructive`, with its doc URL in `--json`:
+
+```bash
+python3 scripts/bpctl.py catalog waf
+python3 scripts/bpctl.py catalog cdn --grep KeyValue --json
+```
+
+Open the action's doc URL for exact field names before building a payload.
+
 ## Calling any action
 
-The generic caller reaches **every** BytePlus CDN, WAF, DNS, and Certificate
+The generic caller reaches **every** BytePlus CDN, WAF, DNS, GTM and Certificate
 action, including ones not listed anywhere in this skill:
 
 ```bash
@@ -125,16 +190,47 @@ resolved from a file or the environment and never reaches `argv`**, a shell
 history, or a transcript, and writes are simulated unless armed.
 
 ```bash
-export CLOUDFLARE_API_TOKEN=...          # or ~/.cloudflare/config as {"api_token": "..."}
+export CLOUDFLARE_API_TOKEN=...          # or ~/.cloudflare/config — only when no token is saved by name
 
 bpctl cf get /zones                                   # real
-bpctl cf get /zones/<zone_id>/dns_records -q per_page=100
+bpctl cf get /zones/<zone_id>/dns_records --all --out migration/example.com/raw/dns_records.json
 bpctl cf post /zones/<zone_id>/dns_records \
     --body '{"type":"TXT","name":"_acme-challenge.example.com","content":"...","ttl":60}'
 ```
 
+**Once the owner has saved any token by name (`bpctl cf-token`), only saved
+tokens are used.** A token in the environment, in `~/.cloudflare/config` or in
+an account file is ignored, and `whoami` says so.
+
+**Save large reads to a file instead of copying them.** `--all` reads every
+page (page numbers or cursors); `--out FILE` writes the result to a file inside
+the current folder and prints only a receipt (`saved_to`, `items`, `bytes`).
+`bpctl call … --out FILE` does the same for BytePlus (`Result`, or the rows
+with `--all`). Never retype API data into a file by hand — values get mangled
+and long ones get dropped.
+
 **Never paste the token into a `curl` command.** That is the leak `bpctl cf`
 exists to prevent — use it, or tell the user to put the token in the file.
+
+### Several Cloudflare tokens — pick one by name
+
+The owner can save one token per customer under a name. Values go to the macOS
+Keychain; only names are visible.
+
+```bash
+bpctl cf-token list --check                  # names, which is default, zones each can see
+bpctl cf-token which example.com             # which saved token can see this zone
+bpctl cf --cf-profile acme get /zones        # use that one
+```
+
+**Before working on a zone, find its token with `cf-token which <zone>`** and pass
+`--cf-profile` on every `bpctl cf` call for that job. Through MCP, the same is
+`cloudflare_profiles {zone}` then `cloudflare_call {profile}`.
+
+`cf-token add | remove | default | lock | unlock` only work for a person at a
+terminal; from an agent they are refused. If no saved token can see the zone,
+tell the user to run `bpctl cf-token add <name>` themselves — never ask them to
+paste a token into the conversation.
 
 The read/write split is the HTTP method: `GET` and `HEAD` are reads, everything
 else is a write and needs `--live`. Output is the same envelope as `bpctl call`,
@@ -159,6 +255,7 @@ if you ever call the API another way, do not branch on HTTP status alone.
 | `cdn` | `cdn.byteplusapi.com` | `CDN` | 2021-03-01 |
 | `waf` | `waf.byteplusapi.com` | `waf` | 2023-12-25 |
 | `dns` | `dns.byteplusapi.com` | `DNS` | 2018-08-01 |
+| `gtm` | `gtm.byteplusapi.com` | `gtm` | 2023-01-01 |
 | `certificate` | `open.byteplusapi.com` | `certificate_service` | 2021-06-01 |
 
 `python3 scripts/bpctl.py services` prints this with per-service notes.
@@ -191,9 +288,9 @@ before writing any config payload.
   `UrlRedirect` field. Wildcard or prefix redirects need the Rules Engine.
 - **Leave out `OriginHost`** to use the domain name as the origin Host header.
   `""` does the same; any other value fixes the origin hostname.
-- **WAF `ListDomain` needs `Page`, `PageSize` and `Region`.** Without them it can
-  return `"Data": null` whatever the account has. With them, no domains means no
-  WAF in that region: say so and stop — don't retry or guess enum values.
+- **WAF `ListDomain` needs `Page`, `PageSize` and `AccurateQuery`**, plus
+  `Region: "byteplus-global"` (the only documented value). No domains means
+  nothing is onboarded to WAF: say so and stop — don't retry or guess enum values.
 - **WAF `CreateAclRule`:** `AclType` is `Block` or `Allow`; `Enable` is the
   integer `1`; `HostAddType: 3` sends `HostList`; `IpAddType: 2` sends
   `IpGroupId`, `3` sends `IpList`.
@@ -209,6 +306,18 @@ before writing any config payload.
   name returns 404. Enumerate certs via the *CDN* service's `ListCdnCertInfo`.
 - **`BatchDeployCert` takes `Domain` as a comma-joined string**, not an array,
   max 50 per call.
+- **DNS `CreateRecord` puts priorities inside `Value`.** MX is
+  `"10 mail.example.com"` (priority 1–99), SRV is
+  `"priority weight port target"`, CAA is `0 issue "letsencrypt.org"` (value
+  quoted). `Weight` is load-balancing weight, never a priority. TXT values are at
+  most 255 characters with no `"` or `'` — never truncate a longer one; say it
+  cannot move as-is. Types: A, AAAA, CNAME, NS, MX, SRV, TXT, CAA.
+- **GTM is its own product.** A 403 `AccessDenied` from `ListGtms` means this
+  key has no GTM permission or GTM is not activated — say so; it is not a
+  signing problem.
+- **WAF rules only apply to CDN traffic once the domain is in WAF.**
+  `CreateVolcWafServicesByBytePlusCDN {Domains: [...]}` does that; it is a write
+  with billing impact.
 - **Conditional logic belongs in the Rules Engine**, not in flat policy fields.
   See [references/rule-engine.md](references/rule-engine.md).
 
@@ -225,9 +334,10 @@ than guessing — each service's `doc` URL is in `bpctl services --json`.
 
 ## Migrating from Cloudflare
 
-Use the **`hellobp2-migrate`** skill. It is the complete procedure — extract the
-zone, plan and report coverage, execute and validate, certificates, DNS cutover,
-and WAF IP rules — carried out with `bpctl cf` and `bpctl call`. Its certificate
+Use the **`hellobp2-migrate`** skill. It is the complete procedure for moving a
+zone's configuration 1:1 — extract the zone, plan and report coverage, execute
+and validate, certificates, and WAF rules — carried out with `bpctl cf` and
+`bpctl call`. DNS stays on Cloudflare unless the user asks otherwise. Its certificate
 and WAF stages also work on their own, outside a migration.
 
 Never claim a zone is migrated because some API calls succeeded: say what was

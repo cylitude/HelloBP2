@@ -1,0 +1,123 @@
+{
+ "service": "gtm",
+ "source": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/FvV-sD",
+ "scraped": "2026-12-21",
+ "count": 23,
+ "actions": [
+  {
+   "name": "ListGtms",
+   "section": "GTM Instances",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/CrGpNh"
+  },
+  {
+   "name": "GetGtm",
+   "section": "GTM Instances",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/CHmr_V"
+  },
+  {
+   "name": "UpdateGtm",
+   "section": "GTM Instances",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/SYFqCs"
+  },
+  {
+   "name": "DeleteGtm",
+   "section": "GTM Instances",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/DeleteGtm"
+  },
+  {
+   "name": "StartRouting",
+   "section": "GTM Instances",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/StartRouting"
+  },
+  {
+   "name": "StopRouting",
+   "section": "GTM Instances",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/StopRouting"
+  },
+  {
+   "name": "ListQueryStats",
+   "section": "GTM Instances",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/ListQueryStats"
+  },
+  {
+   "name": "GetPolicy",
+   "section": "Policies",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/GetPolicy"
+  },
+  {
+   "name": "UpdatePolicy",
+   "section": "Policies",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/UpdatePolicy"
+  },
+  {
+   "name": "GetProbe",
+   "section": "Health Checks",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/GetProbe"
+  },
+  {
+   "name": "UpdateProbe",
+   "section": "Health Checks",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/UpdateProbe"
+  },
+  {
+   "name": "ListProbeTaskIds",
+   "section": "Health Checks",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/ListProbeTaskIds"
+  },
+  {
+   "name": "ReadProbeTaskDetail",
+   "section": "Health Checks",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/ReadProbeTaskDetail"
+  },
+  {
+   "name": "ListPools",
+   "section": "Pools",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/ListPools"
+  },
+  {
+   "name": "GetPool",
+   "section": "Pools",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/GetPool"
+  },
+  {
+   "name": "CreatePool",
+   "section": "Pools",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/CreatePool"
+  },
+  {
+   "name": "UpdatePool",
+   "section": "Pools",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/UpdatePool"
+  },
+  {
+   "name": "DeletePool",
+   "section": "Pools",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/DeletePool"
+  },
+  {
+   "name": "ListRules",
+   "section": "Rules",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/ListRules"
+  },
+  {
+   "name": "GetRule",
+   "section": "Rules",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/GetRule"
+  },
+  {
+   "name": "CreateRule",
+   "section": "Rules",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/CreateRule"
+  },
+  {
+   "name": "UpdateRule",
+   "section": "Rules",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/UpdateRule"
+  },
+  {
+   "name": "DeleteRule",
+   "section": "Rules",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-dns-suite/DeleteRule"
+  }
+ ]
+}

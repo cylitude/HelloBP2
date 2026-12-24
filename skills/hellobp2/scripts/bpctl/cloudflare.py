@@ -27,6 +27,8 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
+from . import guard
+
 API_BASE = "https://api.cloudflare.com/client/v4"
 USER_AGENT = "bpctl/2.0 (+HelloBP 2.0)"
 
@@ -109,10 +111,11 @@ class CloudflareClient:
         timeout:     per-request timeout in seconds.
     """
 
-    def __init__(self, credentials, *, live: bool = False, timeout: int = 20):
+    def __init__(self, credentials, *, live: bool = False, timeout: int = 20, surface: str = "cli"):
         self.credentials = credentials
         self.live = live
         self.timeout = timeout
+        self.surface = surface
 
     def call(self, method: str, path: str, *, params: dict | None = None,
              body: dict | None = None) -> CFResponse:
@@ -147,7 +150,35 @@ class CloudflareClient:
             )
 
         self.credentials.require()
+        write = is_write_method(method)
+        if write:
+            try:
+                guard.enforce_live_write(self.credentials, what=f"cloudflare {method} {path}")
+            except guard.WriteBlocked as exc:
+                raise CloudflareError(str(exc), code="WriteBlocked", hint=exc.hint) from exc
 
+        audit = None
+        if write:
+            audit = {
+                "surface": self.surface,
+                "service": "cloudflare",
+                "action": f"{method} {path}",
+                "account": guard.account_label(self.credentials),
+                "account_source": self.credentials.sources.get("api_token"),
+                "payload": guard.redact(body or {}),
+                "payload_sha256": guard.payload_digest(body or {}),
+            }
+        try:
+            response = self._execute(method, path, url, body, request_summary)
+        except CloudflareError as exc:
+            if audit is not None:
+                guard.audit({**audit, "ok": False, "status": exc.status, "code": exc.code})
+            raise
+        if audit is not None:
+            guard.audit({**audit, "ok": True, "status": response.status})
+        return response
+
+    def _execute(self, method, path, url, body, request_summary) -> "CFResponse":
         payload = None
         if body is not None:
             payload = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")

@@ -1,0 +1,253 @@
+{
+ "service": "waf",
+ "source": "https://docs.byteplus.com/en/docs/waf/common_request_parameters",
+ "scraped": "2026-12-21",
+ "count": 49,
+ "actions": [
+  {
+   "name": "ListDomain",
+   "section": "Website settings / Cloud WAF instance",
+   "doc": "https://docs.byteplus.com/en/docs/waf/ListDomain"
+  },
+  {
+   "name": "UpdateWafServiceControl",
+   "section": "Website settings / Cloud WAF instance",
+   "doc": "https://docs.byteplus.com/en/docs/waf/UpdateWafServiceControl"
+  },
+  {
+   "name": "CreateVolcWafServicesByBytePlusCDN",
+   "section": "Website settings / CDN WAF instance",
+   "doc": "https://docs.byteplus.com/en/docs/waf/CreateVolcWafServicesByBytePlusCDN"
+  },
+  {
+   "name": "DeleteVolcWafService",
+   "section": "Website settings / CDN WAF instance",
+   "doc": "https://docs.byteplus.com/en/docs/waf/DeleteVolcWafService"
+  },
+  {
+   "name": "CreateAclRule",
+   "section": "Access control",
+   "doc": "https://docs.byteplus.com/en/docs/waf/CreateAclRule"
+  },
+  {
+   "name": "UpdateAclRule",
+   "section": "Access control",
+   "doc": "https://docs.byteplus.com/en/docs/waf/UpdateAclRule"
+  },
+  {
+   "name": "ListAclRule",
+   "section": "Access control",
+   "doc": "https://docs.byteplus.com/en/docs/waf/ListAclRule"
+  },
+  {
+   "name": "DeleteAclRule",
+   "section": "Access control",
+   "doc": "https://docs.byteplus.com/en/docs/waf/DeleteAclRule"
+  },
+  {
+   "name": "DeleteCustomPage",
+   "section": "Access control",
+   "doc": "https://docs.byteplus.com/en/docs/waf/DeleteCustomPage"
+  },
+  {
+   "name": "UpdateAreaBlockRule",
+   "section": "Access control",
+   "doc": "https://docs.byteplus.com/en/docs/waf/UpdateAreaBlockRule"
+  },
+  {
+   "name": "ListAreaBlockRule",
+   "section": "Access control",
+   "doc": "https://docs.byteplus.com/en/docs/waf/ListAreaBlockRule"
+  },
+  {
+   "name": "GetAreaBlockInfo",
+   "section": "Access control",
+   "doc": "https://docs.byteplus.com/en/docs/waf/GetAreaBlockInfo"
+  },
+  {
+   "name": "CreateCCRule",
+   "section": "Rate limiting",
+   "doc": "https://docs.byteplus.com/en/docs/waf/CreateCCRule"
+  },
+  {
+   "name": "UpdateCCRule",
+   "section": "Rate limiting",
+   "doc": "https://docs.byteplus.com/en/docs/waf/UpdateCCRule"
+  },
+  {
+   "name": "ListCCRule",
+   "section": "Rate limiting",
+   "doc": "https://docs.byteplus.com/en/docs/waf/ListCCRule"
+  },
+  {
+   "name": "DeleteCCRule",
+   "section": "Rate limiting",
+   "doc": "https://docs.byteplus.com/en/docs/waf/DeleteCCRule"
+  },
+  {
+   "name": "SetSmartCCConfig",
+   "section": "Rate limiting",
+   "doc": "https://docs.byteplus.com/en/docs/waf/SetSmartCCConfig"
+  },
+  {
+   "name": "AdjustCCRulePriority",
+   "section": "Rate limiting",
+   "doc": "https://docs.byteplus.com/en/docs/waf/AdjustCCRulePriority"
+  },
+  {
+   "name": "GetSmartCCConfig",
+   "section": "Rate limiting",
+   "doc": "https://docs.byteplus.com/en/docs/waf/GetSmartCCConfig"
+  },
+  {
+   "name": "ListCCRulePriorityAvailable",
+   "section": "Rate limiting",
+   "doc": "https://docs.byteplus.com/en/docs/waf/ListCCRulePriorityAvailable"
+  },
+  {
+   "name": "BatchCopyCCRule",
+   "section": "Rate limiting",
+   "doc": "https://docs.byteplus.com/en/docs/waf/BatchCopyCCRule"
+  },
+  {
+   "name": "GetVulnerabilityConfig",
+   "section": "Vulnerability protection",
+   "doc": "https://docs.byteplus.com/en/docs/waf/GetVulnerabilityConfig"
+  },
+  {
+   "name": "UpdateVulnerabilityConfig",
+   "section": "Vulnerability protection",
+   "doc": "https://docs.byteplus.com/en/docs/waf/UpdateVulnerabilityConfig"
+  },
+  {
+   "name": "UpdateCustomSystemVulRule",
+   "section": "Vulnerability protection",
+   "doc": "https://docs.byteplus.com/en/docs/waf/UpdateCustomSystemVulRule"
+  },
+  {
+   "name": "ListVulnerabilityRule",
+   "section": "Vulnerability protection",
+   "doc": "https://docs.byteplus.com/en/docs/waf/ListVulnerabilityRule"
+  },
+  {
+   "name": "CreateVulWhiteField",
+   "section": "Vulnerability protection",
+   "doc": "https://docs.byteplus.com/en/docs/waf/CreateVulWhiteField"
+  },
+  {
+   "name": "DeleteVulWhiteField",
+   "section": "Vulnerability protection",
+   "doc": "https://docs.byteplus.com/en/docs/waf/DeleteVulWhiteField"
+  },
+  {
+   "name": "ListVulWhiteField",
+   "section": "Vulnerability protection",
+   "doc": "https://docs.byteplus.com/en/docs/waf/ListVulWhiteField"
+  },
+  {
+   "name": "UpdateVulWhiteField",
+   "section": "Vulnerability protection",
+   "doc": "https://docs.byteplus.com/en/docs/waf/UpdateVulWhiteField"
+  },
+  {
+   "name": "CreateCustomBotConfig",
+   "section": "Bot management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/CreateCustomBotConfig"
+  },
+  {
+   "name": "UpdateCustomBotConfig",
+   "section": "Bot management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/UpdateCustomBotConfig"
+  },
+  {
+   "name": "ListCustomBotConfig",
+   "section": "Bot management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/ListCustomBotConfig"
+  },
+  {
+   "name": "DeleteCustomBotConfig",
+   "section": "Bot management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/DeleteCustomBotConfig"
+  },
+  {
+   "name": "CreateBotAnalyseProtectRule",
+   "section": "Bot management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/CreateBotAnalyseProtectRule"
+  },
+  {
+   "name": "UpdateBotAnalyseProtectRule",
+   "section": "Bot management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/UpdateBotAnalyseProtectRule"
+  },
+  {
+   "name": "ListBotAnalyseProtectRule",
+   "section": "Bot management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/ListBotAnalyseProtectRule"
+  },
+  {
+   "name": "DeleteBotAnalyseProtectRule",
+   "section": "Bot management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/DeleteBotAnalyseProtectRule"
+  },
+  {
+   "name": "ListBotAnalyseProtectRulePriorityAvailable",
+   "section": "Bot management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/ListBotAnalyseProtectRulePriorityAvailable"
+  },
+  {
+   "name": "UpdateDynamicTokenConfig",
+   "section": "Bot management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/UpdateDynamicTokenConfig"
+  },
+  {
+   "name": "GetDynamicTokenConfig",
+   "section": "Bot management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/GetDynamicTokenConfig"
+  },
+  {
+   "name": "AddIpGroup",
+   "section": "IP address group management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/AddIpGroup"
+  },
+  {
+   "name": "UpdateIpGroup",
+   "section": "IP address group management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/UpdateIpGroup"
+  },
+  {
+   "name": "ListAllIpGroups",
+   "section": "IP address group management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/ListAllIpGroups"
+  },
+  {
+   "name": "DeleteIpGroup",
+   "section": "IP address group management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/DeleteIpGroup"
+  },
+  {
+   "name": "ListIpGroup",
+   "section": "IP address group management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/ListIpGroup"
+  },
+  {
+   "name": "AddHostGroup",
+   "section": "Domain group management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/AddHostGroup"
+  },
+  {
+   "name": "ListHostGroup",
+   "section": "Domain group management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/ListHostGroup"
+  },
+  {
+   "name": "UpdateHostGroup",
+   "section": "Domain group management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/UpdateHostGroup"
+  },
+  {
+   "name": "DeleteHostGroup",
+   "section": "Domain group management",
+   "doc": "https://docs.byteplus.com/en/docs/waf/DeleteHostGroup"
+  }
+ ]
+}

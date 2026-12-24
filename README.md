@@ -26,8 +26,10 @@ cd HelloBP2
 ```
 
 Needs Python 3.9+ and nothing else. The installer puts `bpctl` on your PATH and
-writes instructions for whichever agents it finds — Claude Code, Codex, Cursor,
-Windsurf, Copilot, Cline, Gemini CLI. Anything else reads `AGENTS.md`, which is
+sets up whichever agents it finds. **Claude Code gets the `hellobp2` plugin**
+(both skills, plus a hook that makes every real change wait for your approval;
+see [Claude Code](#claude-code)). Codex, Cursor, Windsurf, Copilot, Cline and
+Gemini CLI get an instructions file. Anything else reads `AGENTS.md`, which is
 self-contained and always installed.
 
 Expected output ends with `Verify:` and a couple of commands.
@@ -38,7 +40,7 @@ Expected output ends with `Verify:` and a couple of commands.
 bpctl --version
 ```
 
-Expected: `bpctl 2.1.0`
+Expected: `bpctl 2.2.0`
 
 If you get `command not found`, `~/.local/bin` is not on your PATH — the
 installer printed the exact line to fix it. Or skip PATH entirely and use
@@ -71,7 +73,7 @@ Both keys should show masked, with `~/.byteplus/config` named as the source.
 bpctl probe --save
 ```
 
-Read-only. All four services should report `authenticated`.
+Read-only. Every service should report `authenticated` (GTM may report `AccessDenied`, which still proves signing — it means the key has no GTM grant).
 
 ### 5. Start a new agent session
 
@@ -133,12 +135,14 @@ Everything it creates symlinks back to **the clone you ran it from**, so
 
 | | |
 |---|---|
-| ✅ | Request signing for all four BytePlus services, verified byte-for-byte against the official SDK |
-| ✅ | `bpctl call` — every CDN, WAF, DNS and Certificate action; `--all` reads every page |
+| ✅ | Request signing for all five BytePlus services (CDN, WAF, DNS, GTM, Certificate), verified byte-for-byte against the official SDK |
+| ✅ | `bpctl call` — every CDN, WAF, DNS, GTM and Certificate action; `--all` reads every page |
 | ✅ | `bpctl cf` — the Cloudflare API, with the token kept off the command line |
 | ✅ | Dry-run by default for every write, structured JSON errors, `bpctl probe` verification |
-| ✅ | **Migration playbooks** — extract, plan, execute, validate, certificates, DNS cutover, WAF IP rules |
-| ⬜ | Action catalogs |
+| ✅ | **Migration playbooks** — 1:1 configuration migration: extract, plan, execute, validate, certificates, WAF rules (DNS stays on Cloudflare; cutover only on request) |
+| ✅ | `bpctl catalog` — 242 documented actions, each marked read / write / destructive |
+| ✅ | `bpctl mcp` — the same tools as an MCP server, for Doubao Work, Claude Desktop, Cursor. See `DOUBAO.md` |
+| ✅ | Guardrails: read-only kill switch, two-step confirmed writes over MCP, audit log of every live write |
 
 Everything v1's web UI did, your agent now does by following the playbooks in
 `skills/hellobp2-migrate/`. There is deliberately no migration program: the
@@ -155,24 +159,30 @@ bpctl call cdn AddCdnDomain --body '{...}'          # simulated
 bpctl call cdn AddCdnDomain --body '{...}' --live   # real
 ```
 
+In Claude Code, the plugin's approval hook also puts every `--live` command
+behind Claude Code's permission prompt, so an agent cannot make a real change
+without your click.
+
 ## Layout
 
 ```
 HelloBP2/
 ├── install.sh                 agent-agnostic installer
 ├── AGENTS.md                  portable instructions — any agent
-├── .claude-plugin/plugin.json
+├── .claude-plugin/            Claude Code plugin + marketplace manifests
+├── hooks/                     Claude Code approval hook — --live always asks
 ├── skills/
 │   ├── hellobp2/              the skill — self-contained
 │   │   ├── SKILL.md
-│   │   ├── references/        auth · gotchas · rule-engine
+│   │   ├── references/        auth · gotchas · rule-engine · actions/ (API catalogs)
 │   │   └── scripts/
 │   │       ├── bpctl.py       entry point
-│   │       └── bpctl/         signer · services · config · client · cloudflare · probe · cli
+│   │       └── bpctl/         signer · services · config · client · cloudflare · cftokens
+│   │                          · guard · probe · mcp · cli
 │   └── hellobp2-migrate/      the migration procedure — no code
 │       ├── SKILL.md           stage order, reporting, overriding rules
 │       └── references/        extract · mapping · execute · ssl · cutover · waf
-└── tests/                     77 tests, incl. signature parity with the SDK
+└── tests/                     173 tests, incl. signature parity with the SDK
 ```
 
 ## Tests
@@ -191,16 +201,40 @@ python3 -m venv /tmp/sdkvenv
 /tmp/sdkvenv/bin/python -m pytest tests/ -q
 ```
 
-## Install as a Claude Code plugin
+## Claude Code
 
-An alternative to `install.sh` for Claude Code users only. This repo carries
-`.claude-plugin/marketplace.json`, so the skill installs from a local checkout
-or straight from the Git remote:
+`./install.sh` installs HelloBP into Claude Code as a plugin. By hand, from this
+folder, that is:
 
+```bash
+claude plugin marketplace add "$PWD"
 ```
-/plugin marketplace add https://github.com/cyruswong-sudo/HelloBP2
+```bash
+claude plugin install hellobp2@hellobp-marketplace
 ```
 
-`/plugin` is an interactive terminal dialog — it is unavailable in the Claude
-desktop app's Code tab, so run it from a `claude` terminal session. `install.sh`
-has no such restriction.
+The plugin holds:
+
+- **Two skills** — `hellobp2` (BytePlus CDN, WAF, DNS, GTM, certificates) and
+  `hellobp2-migrate` (Cloudflare → BytePlus). They load on their own when a
+  request needs them; you can also type `/hellobp2` or `/hellobp2-migrate`.
+- **An approval hook** ([hooks/live_gate.py](hooks/live_gate.py)). Before every
+  shell command, it checks for `bpctl … --live`, or an attempt to switch off
+  read-only mode or widen the write flags. For those, Claude Code shows its
+  permission prompt and waits for you, even where the skill pre-approves
+  `bpctl`. The hook only ever asks: it never approves or blocks anything itself.
+
+**After a `git pull` or an edit,** start a new Claude Code session. Installed
+from a local folder, the plugin is read straight from this checkout
+(`claude plugin list` shows `Read from: <this folder>`), so there is nothing to
+update.
+
+**What prompts you'll see:** while a skill is running, its `bpctl` reads and
+previews run without asking. On a later message in the same conversation,
+Claude Code asks once per command again, which is its normal behaviour. To stop
+that, allow `Bash(bpctl *)` in your Claude Code permissions; `--live` commands
+still ask, because the hook runs before your permission rules.
+
+Older installs linked the skills into `~/.claude/skills/` instead. Those links
+have no approval hook, and they make every skill appear twice; `./install.sh`
+removes them when it installs the plugin.

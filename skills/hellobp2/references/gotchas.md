@@ -188,12 +188,13 @@ and signing are unrelated: an account with no WAF deployment still returns
 `✓ waf ... authenticated` from `bpctl probe`. Check before doing any WAF work:
 
 ```bash
-bpctl call waf ListDomain -p Page=1 -p PageSize=100 -p Region=<waf region>
+bpctl call waf ListDomain --body '{"Page":1,"PageSize":100,"AccurateQuery":0,"Region":"byteplus-global"}'
 ```
 
-**`Page`, `PageSize` and `Region` are all required** (`Page`, not `PageNum`).
-`Region` is the WAF instance's region from the BytePlus WAF console — the API
-version is `2023-12-25` and it echoes the region back in `ResponseMetadata`.
+**`Page`, `PageSize` and `AccurateQuery` are required** (`Page`, not `PageNum`).
+`Region` is `byteplus-global` — the only value in BytePlus's reference (checked
+2026-12-24) — or whatever the user's WAF console shows. The API version is
+`2023-12-25` and it echoes the region back in `ResponseMetadata`.
 
 > **Verified on a live account, 2026-09-18.** With all three parameters set and
 > `Region` tried as `ap-southeast-1`, `ap-singapore-1` and `singapore`,
@@ -249,8 +250,19 @@ Keyed objects need a concrete key: use `request.header.x-api-key`, never
 parameters in the query string.
 
 **Record types BytePlus does not support**: `HTTPS`, `SVCB`, `DS`, `DNSKEY`,
-`TLSA`, `SSHFP`, `LOC`, `NAPTR`, `CERT`, `URI`, `SMIMEA`. Supported: `A`, `AAAA`,
-`CNAME`, `Alias`, `MX`, `NS`, `TXT`, `SRV`, `CAA`, `PTR`.
+`TLSA`, `SSHFP`, `LOC`, `NAPTR`, `CERT`, `URI`, `SMIMEA`. `CreateRecord` accepts
+`A`, `AAAA`, `CNAME`, `NS`, `MX`, `SRV`, `TXT`, `CAA` (Alias and PTR exist in the
+console but are not in the API's `Type` list).
+
+**Priorities go inside `Value`, not `Weight`.** MX is `"10 mail.example.com"`
+(priority 1–99 only); SRV is `"priority weight port target"`; CAA is
+`0 issue "letsencrypt.org"` with the value quoted. `Weight` is a load-balancing
+weight that only applies when the record set has load balancing on, so
+`{"Value": "mail.example.com", "Weight": 10}` does not carry the priority.
+
+**TXT values: 255 characters at most, and no `"` or `'`.** Strip Cloudflare's
+surrounding quotes. A longer value (most 2048-bit DKIM keys) cannot be hosted —
+say so; never truncate it.
 
 This matters most for `HTTPS`/`SVCB`, which are increasingly common — dropping
 one silently disables ECH and ALPN hints for that hostname. When migrating,
@@ -269,3 +281,50 @@ suspecting the keys.
 
 **The signing region must match the account's home region.** Indonesia,
 Philippines, Vietnam, and Taiwan accounts use `ap-southeast-3`.
+
+## Cache conditions take one `ConditionRule`
+
+`Cache[].Condition.ConditionRule` is a list, but BytePlus accepts only one entry:
+a second one fails with `InvalidParameter.Cache.Condition.ConditionRule.Length`
+("Setting multiple ConditionRules is not supported under a Cache Condition").
+Put several values in one rule's `Value`, joined with `;` — `"php;aspx"`.
+To match a folder and file types, use one cache rule for each.
+
+## Delivery policy refusals (checked live 2026-12-24)
+
+- `OriginRewrite` can be an allowlisted feature: `OperationDenied.AccessControlDenied.OriginRewrite`.
+  Only BytePlus can enable it; retrying changes nothing.
+- Every `RedirectionAction` needs `TargetQueryComponents` (`include` or `exclude`, `Value: "*"`).
+- `Websocket` on needs `Timeout`, 0–300 seconds.
+- `Compression.CompressionRules` takes at most one rule without a `Condition`
+  (`InvalidParameter.Compression.CompressionRules.ContentType`).
+- `ListCdnDomains` doesn't return the delivery policy. Use `DescribeTemplateDomains`
+  → `Result.Domains[].Templates[].TemplateId`.
+- Adding a zone's hosts to a new account did not need domain
+  ownership verification here; `CheckCdnDomain` failing doesn't mean `AddTemplateDomain` will.
+- Keep policy `Message` plain. `Migrated from Cloudflare — <zone> (<host>)` is accepted;
+  a longer one with `|`, `:` and `/` was refused (`InvalidParameter.TemplateMessage`).
+  Put caveats in the report, not the policy.
+
+## Rules Engine and WAF rate-limit refusals (checked live 2026-12-24)
+
+- Rules Engine `regex_match` conditions are allowlisted
+  (`AccessControlDenied.RuleEngine.Regex`). For a "contains" test on a header,
+  UA or referer use `equal` with `*` wildcards: `["*session=*"]`.
+- `cache_time` with `cache_policy: "default"` needs `force_cache`; for "don't
+  cache" use `cache_policy: "no_cache"` alone.
+- Attaching a rule (`UpdateTemplateDomain` + `RuleTemplateIds`) replaces the
+  domain's binding — re-send its service and cipher policy, `CertId` and
+  `HTTPSSwitch`, or HTTPS comes off.
+- WAF `CreateCCRule` needs `PathThreshold` even though the docs say optional;
+  set it equal to `SingleThreshold` for a per-client limit.
+
+## Cache `DefaultPolicy` names read backwards
+
+In `Cache` rules, **`origin_first` = follow the origin, and use `Ttl` when it
+sends no cache headers**; **`origin_first_Replenish` = follow the origin, no
+fallback** (the console's "replenish" switch is *on* for the first, *off* for
+the second). `force_cache` = cache for `Ttl` whatever the origin says;
+`default` = cache for `Ttl` unless the origin forbids it; `no_cache`.
+`BrowserCache` has only `cache` (send `max-age=Ttl`), `origin_first` (pass the
+origin's headers) and `no_cache`.

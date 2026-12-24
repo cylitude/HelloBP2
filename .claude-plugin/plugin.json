@@ -1,7 +1,25 @@
 {
   "name": "hellobp2",
-  "version": "2.1.0",
-  "description": "Work with BytePlus CDN, WAF, DNS and certificates through their OpenAPIs, and migrate workloads from Cloudflare to BytePlus.",
-  "author": { "name": "cyruswong-sudo" },
-  "keywords": ["byteplus", "cdn", "waf", "dns", "cloudflare", "migration"]
+  "version": "2.2.0",
+  "description": "Work with BytePlus CDN, WAF, DNS, GTM and certificates through their OpenAPIs, and migrate workloads from Cloudflare to BytePlus. Every real change (--live) waits for your approval.",
+  "author": {
+    "name": "cyruswong-sudo"
+  },
+  "keywords": [
+    "byteplus",
+    "cdn",
+    "waf",
+    "dns",
+    "gtm",
+    "certificates",
+    "cloudflare",
+    "migration"
+  ],
+  "network": {
+    "hosts": [
+      "*.byteplusapi.com",
+      "api.cloudflare.com",
+      "docs.byteplus.com"
+    ]
+  }
 }

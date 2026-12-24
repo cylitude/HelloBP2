@@ -1,0 +1,683 @@
+{
+ "service": "cdn",
+ "source": "https://docs.byteplus.com/en/docs/byteplus-cdn/learning_path_api_en",
+ "scraped": "2026-12-21",
+ "count": 135,
+ "actions": [
+  {
+   "name": "AddCdnDomain",
+   "section": "Domain Management / Add/Remove Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/AddCdnDomain_en-us"
+  },
+  {
+   "name": "DeleteCdnDomain",
+   "section": "Domain Management / Add/Remove Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-deletecdndomain"
+  },
+  {
+   "name": "StartCdnDomain",
+   "section": "Domain Management / Start/Stop Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-startcdndomain"
+  },
+  {
+   "name": "StopCdnDomain",
+   "section": "Domain Management / Start/Stop Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-stopcdndomain"
+  },
+  {
+   "name": "UpdateCdnConfig",
+   "section": "Domain Management / Configure Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/UpdateCdnConfig_en"
+  },
+  {
+   "name": "BatchUpdateCdnConfig",
+   "section": "Domain Management / Configure Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/BatchUpdateCdnConfig_en-us"
+  },
+  {
+   "name": "DescribeCdnConfig",
+   "section": "Domain Management / Query Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeCdnConfig_en-us"
+  },
+  {
+   "name": "ListCdnDomains",
+   "section": "Domain Management / Query Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/ListCdnDomains_en-us"
+  },
+  {
+   "name": "CheckCdnDomain",
+   "section": "Domain Management / Verify Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/CheckCdnDomain_en-us"
+  },
+  {
+   "name": "DescribeTemplates",
+   "section": "Policy Management / General Operations",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-describetemplates"
+  },
+  {
+   "name": "ReleaseTemplate",
+   "section": "Policy Management / General Operations",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/ReleaseTemplate_en-us"
+  },
+  {
+   "name": "LockTemplate",
+   "section": "Policy Management / General Operations",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-locktemplate"
+  },
+  {
+   "name": "DuplicateTemplate",
+   "section": "Policy Management / General Operations",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-duplicatetemplate"
+  },
+  {
+   "name": "DeleteTemplate",
+   "section": "Policy Management / General Operations",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-deletetemplate"
+  },
+  {
+   "name": "DescribeTemplateOperations",
+   "section": "Policy Management / General Operations",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeTemplateOperations_en-us"
+  },
+  {
+   "name": "CreateServiceTemplate",
+   "section": "Policy Management / Delivery Policies",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-createservicetemplate"
+  },
+  {
+   "name": "UpdateServiceTemplate",
+   "section": "Policy Management / Delivery Policies",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-updateservicetemplate"
+  },
+  {
+   "name": "DescribeServiceTemplate",
+   "section": "Policy Management / Delivery Policies",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-describeservicetemplate-00652"
+  },
+  {
+   "name": "CreateCipherTemplate",
+   "section": "Policy Management / Encryption Policies",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-createciphertemplate-cf232"
+  },
+  {
+   "name": "UpdateCipherTemplate",
+   "section": "Policy Management / Encryption Policies",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-updateciphertemplate-ac087"
+  },
+  {
+   "name": "DescribeCipherTemplate",
+   "section": "Policy Management / Encryption Policies",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-describeciphertemplate-f8c12"
+  },
+  {
+   "name": "CreateRuleEngineTemplate",
+   "section": "Policy Management / Rules Engine Policies",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/CreateRuleEngineTemplate_en-us"
+  },
+  {
+   "name": "UpdateRuleEngineTemplate",
+   "section": "Policy Management / Rules Engine Policies",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/UpdateRuleEngineTemplate_en-us"
+  },
+  {
+   "name": "DescribeRuleEngineTemplate",
+   "section": "Policy Management / Rules Engine Policies",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeRuleEngineTemplate_en-us"
+  },
+  {
+   "name": "AddTemplateDomain",
+   "section": "Policy Management / Policy-managed Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-addtemplatedomain"
+  },
+  {
+   "name": "UpdateTemplateDomain",
+   "section": "Policy Management / Policy-managed Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-updatetemplatedomain-05d27"
+  },
+  {
+   "name": "DescribeTemplateDomains",
+   "section": "Policy Management / Policy-managed Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-describetemplatedomains-7f84f"
+  },
+  {
+   "name": "DescribeTemplateDomainOperations",
+   "section": "Policy Management / Policy-managed Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeTemplateDomainOperations_en-us"
+  },
+  {
+   "name": "CreateTemplateVersion",
+   "section": "Policy Management / Policy Versions",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/CreateTemplateVersion_en-us"
+  },
+  {
+   "name": "DescribeTemplateVersions",
+   "section": "Policy Management / Policy Versions",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeTemplateVersions_en-us"
+  },
+  {
+   "name": "DescribeTemplateReleaseVersions",
+   "section": "Policy Management / Policy Versions",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeTemplateReleaseVersions_en-us"
+  },
+  {
+   "name": "AddSharedConfig",
+   "section": "Pro Settings / Universal Catalog",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/AddSharedConfig_en"
+  },
+  {
+   "name": "DeleteSharedConfig",
+   "section": "Pro Settings / Universal Catalog",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DeleteSharedConfig_en"
+  },
+  {
+   "name": "UpdateSharedConfig",
+   "section": "Pro Settings / Universal Catalog",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/UpdateSharedConfig_en"
+  },
+  {
+   "name": "DescribeSharedConfig",
+   "section": "Pro Settings / Universal Catalog",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeSharedConfig_en"
+  },
+  {
+   "name": "DescribeDomainShared",
+   "section": "Pro Settings / Universal Catalog",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeDomainShared_en"
+  },
+  {
+   "name": "ListSharedConfig",
+   "section": "Pro Settings / Universal Catalog",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/ListSharedConfig_en"
+  },
+  {
+   "name": "ListCacheSharedDomains",
+   "section": "Pro Settings / Cache Sharing",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/ListCacheSharedDomains_en-us"
+  },
+  {
+   "name": "AddCertificate",
+   "section": "Certificate Management",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-addcertificate"
+  },
+  {
+   "name": "BatchDeployCert",
+   "section": "Certificate Management",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/BatchDeployCert_en-us"
+  },
+  {
+   "name": "ListCertInfo",
+   "section": "Certificate Management",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-listcertinfo"
+  },
+  {
+   "name": "ListCdnCertInfo",
+   "section": "Certificate Management",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-listcdncertinfo"
+  },
+  {
+   "name": "DescribeCertConfig",
+   "section": "Certificate Management",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-describecertconfig-9ea17"
+  },
+  {
+   "name": "DeleteCdnCertificate",
+   "section": "Certificate Management",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DeleteCdnCertificate_en-us"
+  },
+  {
+   "name": "DescribeOriginData",
+   "section": "Domain Statistics",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeOriginData_En"
+  },
+  {
+   "name": "DescribeEdgeStatusCodeRanking",
+   "section": "Domain Statistics",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeEdgeStatusCodeRanking_En"
+  },
+  {
+   "name": "DescribeDistrictSummary",
+   "section": "Domain Statistics",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeDistrictSummary_En"
+  },
+  {
+   "name": "DescribeDistrictData",
+   "section": "Domain Statistics",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeDistrictData_En"
+  },
+  {
+   "name": "DescribeDistrictRanking",
+   "section": "Domain Statistics",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeDistrictRanking_En"
+  },
+  {
+   "name": "DescribeEdgeRanking",
+   "section": "Domain Statistics",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeEdgeRanking_En"
+  },
+  {
+   "name": "DescribeUserData",
+   "section": "Domain Statistics",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeUserData_En"
+  },
+  {
+   "name": "DescribeOriginStatusCodeRanking",
+   "section": "Domain Statistics",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeOriginStatusCodeRanking_En"
+  },
+  {
+   "name": "DescribeEdgeData",
+   "section": "Domain Statistics",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeEdgeData_En"
+  },
+  {
+   "name": "DescribeStatisticalRanking",
+   "section": "Domain Statistics",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeStatisticalRanking_En"
+  },
+  {
+   "name": "DescribeOriginRanking",
+   "section": "Domain Statistics",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeOriginRanking_En"
+  },
+  {
+   "name": "DescribeEdgeSummary",
+   "section": "Domain Statistics",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeEdgeSummary_En"
+  },
+  {
+   "name": "DescribeOriginSummary",
+   "section": "Domain Statistics",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeOriginSummary_En"
+  },
+  {
+   "name": "SubmitPreloadTask",
+   "section": "Tools Center / Content Management",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-submitpreloadtask"
+  },
+  {
+   "name": "SubmitRefreshTask",
+   "section": "Tools Center / Content Management",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-submitrefreshtask"
+  },
+  {
+   "name": "DescribeContentTasks",
+   "section": "Tools Center / Content Management",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-describecontenttasks"
+  },
+  {
+   "name": "DescribeContentQuota",
+   "section": "Tools Center / Content Management",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-describecontentquota"
+  },
+  {
+   "name": "DescribeCdnIP",
+   "section": "Tools Center / Diagnostic Tools",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeCdnIP_En"
+  },
+  {
+   "name": "DescribeCdnRegionAndIsp",
+   "section": "Tools Center / Diagnostic Tools",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeCdnRegionAndIsp-en"
+  },
+  {
+   "name": "DescribeCdnEdgeIp",
+   "section": "Tools Center / Diagnostic Tools",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeCdnEdgeIp-cn"
+  },
+  {
+   "name": "UntagResources",
+   "section": "Tools Center / Tag Management",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/UntagResources_En"
+  },
+  {
+   "name": "TagResources",
+   "section": "Tools Center / Tag Management",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/TagResources_En"
+  },
+  {
+   "name": "DescribeCdnAccessLog",
+   "section": "Log Management / Log Download",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-describecdnaccesslog"
+  },
+  {
+   "name": "DescribeCdnOriginLog",
+   "section": "Log Management / Log Download",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/describecdnoriginlog-en-us"
+  },
+  {
+   "name": "EnableRealtimeLogDeliveryTask",
+   "section": "Log Management / Log Streaming",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/EnableRealtimeLogDeliveryTask_en-us"
+  },
+  {
+   "name": "UpdateRealtimeLogDeliveryTask",
+   "section": "Log Management / Log Streaming",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/UpdateRealtimeLogDeliveryTask_en-us"
+  },
+  {
+   "name": "CreateRealtimeLogDeliveryTask",
+   "section": "Log Management / Log Streaming",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/CreateRealtimeLogDeliveryTask_en-us"
+  },
+  {
+   "name": "DeleteRealtimeLogDeliveryTask",
+   "section": "Log Management / Log Streaming",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DeleteRealtimeLogDeliveryTask_en-us"
+  },
+  {
+   "name": "DisableRealtimeLogDeliveryTask",
+   "section": "Log Management / Log Streaming",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DisableRealtimeLogDeliveryTask_en-us"
+  },
+  {
+   "name": "ListRealtimeLogDeliveryTask",
+   "section": "Log Management / Log Streaming",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/ListRealtimeLogDeliveryTask_en-us"
+  },
+  {
+   "name": "DeleteOfflineLogStoreTask",
+   "section": "Log Management / Log Batch Delivery",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DeleteOfflineLogStoreTask_en-us"
+  },
+  {
+   "name": "EnableOfflineLogStoreTask",
+   "section": "Log Management / Log Batch Delivery",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/EnableOfflineLogStoreTask_en-us"
+  },
+  {
+   "name": "CreateOfflineLogStoreTask",
+   "section": "Log Management / Log Batch Delivery",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/CreateOfflineLogStoreTask_en-us"
+  },
+  {
+   "name": "UpdateOfflineLogStoreTask",
+   "section": "Log Management / Log Batch Delivery",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/UpdateOfflineLogStoreTask_en-us"
+  },
+  {
+   "name": "DisableOfflineLogStoreTask",
+   "section": "Log Management / Log Batch Delivery",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DisableOfflineLogStoreTask_en-us"
+  },
+  {
+   "name": "ListOfflineLogStoreTask",
+   "section": "Log Management / Log Batch Delivery",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/ListOfflineLogStoreTask_en-us"
+  },
+  {
+   "name": "CreateFunction",
+   "section": "Edge Functions / Functions",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-CreateFunction-en"
+  },
+  {
+   "name": "DeleteFunction",
+   "section": "Edge Functions / Functions",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-DeleteFunction-en"
+  },
+  {
+   "name": "GetFunction",
+   "section": "Edge Functions / Functions",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-GetFunction-en"
+  },
+  {
+   "name": "ListFunction",
+   "section": "Edge Functions / Functions",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-ListFunction-en"
+  },
+  {
+   "name": "UpdateFunction",
+   "section": "Edge Functions / Functions",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-UpdateFunction-en"
+  },
+  {
+   "name": "ListFunctionDomains",
+   "section": "Edge Functions / Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-ListCDNDomain-en"
+  },
+  {
+   "name": "FunctionBindDomains",
+   "section": "Edge Functions / Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-FunctionBindDomainList-en"
+  },
+  {
+   "name": "FunctionUnBindDomains",
+   "section": "Edge Functions / Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-FunctionUnBindDomains-en"
+  },
+  {
+   "name": "SnapshotPublish",
+   "section": "Edge Functions / Publish",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-SnapshotPublish-en"
+  },
+  {
+   "name": "CanaryPublish",
+   "section": "Edge Functions / Publish",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-CanaryPublish-en"
+  },
+  {
+   "name": "FullPublish",
+   "section": "Edge Functions / Publish",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-FullPublish-en"
+  },
+  {
+   "name": "ListVersions",
+   "section": "Edge Functions / Code",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-ListVersions-en"
+  },
+  {
+   "name": "GetSnapshot",
+   "section": "Edge Functions / Code",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-GetsnapShot-en"
+  },
+  {
+   "name": "GetScriptSourceCode",
+   "section": "Edge Functions / Code",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-GetScriptSourceCode-en"
+  },
+  {
+   "name": "UpdateSourceCode",
+   "section": "Edge Functions / Code",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-UpdateSourceCode-en"
+  },
+  {
+   "name": "GetSourceCode",
+   "section": "Edge Functions / Code",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-GetSourceCode-en"
+  },
+  {
+   "name": "ListTicket",
+   "section": "Edge Functions / Release History",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-ListTicket-en"
+  },
+  {
+   "name": "GetTicket",
+   "section": "Edge Functions / Release History",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-GetTicket-en"
+  },
+  {
+   "name": "AddEnv",
+   "section": "Edge Functions / Environment Variables",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-AddEnv-en"
+  },
+  {
+   "name": "EditEnv",
+   "section": "Edge Functions / Environment Variables",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-EditEnv-en"
+  },
+  {
+   "name": "DeleteEnv",
+   "section": "Edge Functions / Environment Variables",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-DeleteEnv-en"
+  },
+  {
+   "name": "GetEnv",
+   "section": "Edge Functions / Environment Variables",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-GetEnv-en"
+  },
+  {
+   "name": "ListContinentCluster",
+   "section": "Edge Functions / Edge Nodes",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-ListContinentCluster-en"
+  },
+  {
+   "name": "ListContinent",
+   "section": "Edge Functions / Edge Nodes",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-ListContinent-en"
+  },
+  {
+   "name": "ListCountry",
+   "section": "Edge Functions / Edge Nodes",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-ListCountry-en"
+  },
+  {
+   "name": "UpdateCountryCluster",
+   "section": "Edge Functions / Edge Nodes",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-UpdateCountryCluster-en"
+  },
+  {
+   "name": "CreateCronJob",
+   "section": "Edge Functions / Cron",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-CreateCronJob-en"
+  },
+  {
+   "name": "ListCronJob",
+   "section": "Edge Functions / Cron",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-ListCronJob-en"
+  },
+  {
+   "name": "DeleteCronJob",
+   "section": "Edge Functions / Cron",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-DeleteCronJob-en"
+  },
+  {
+   "name": "ListCronJobTask",
+   "section": "Edge Functions / Cron",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-ListCronJobTask-en"
+  },
+  {
+   "name": "GetCronJob",
+   "section": "Edge Functions / Cron",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-GetCronJob-en"
+  },
+  {
+   "name": "StopCronJob",
+   "section": "Edge Functions / Cron",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-StopCronJob-en"
+  },
+  {
+   "name": "ListCronJobTaskLog",
+   "section": "Edge Functions / Cron",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-ListCronJobTaskLog-en"
+  },
+  {
+   "name": "StartCronJob",
+   "section": "Edge Functions / Cron",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-StartCronJob-en"
+  },
+  {
+   "name": "UpdateCronJob",
+   "section": "Edge Functions / Cron",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-UpdateCronJob-en"
+  },
+  {
+   "name": "CreateKvNamespace",
+   "section": "Edge Functions / Edge KV",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-CreateKvNamespace-en"
+  },
+  {
+   "name": "CreateKeyValue",
+   "section": "Edge Functions / Edge KV",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-CreateKeyValue-en"
+  },
+  {
+   "name": "DeleteKvNamespace",
+   "section": "Edge Functions / Edge KV",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-DeleteKvNamespace-en"
+  },
+  {
+   "name": "DeleteKvKey",
+   "section": "Edge Functions / Edge KV",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-DeleteKvKey-en"
+  },
+  {
+   "name": "GetKvNamespace",
+   "section": "Edge Functions / Edge KV",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-GetKvNamespace-en"
+  },
+  {
+   "name": "GetKeyValue",
+   "section": "Edge Functions / Edge KV",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-GetKeyValue-en"
+  },
+  {
+   "name": "ListKvNamespace",
+   "section": "Edge Functions / Edge KV",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-ListKvNamespace-en"
+  },
+  {
+   "name": "ListKvKey",
+   "section": "Edge Functions / Edge KV",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-ListKvKey-en"
+  },
+  {
+   "name": "UpdateKvNamespace",
+   "section": "Edge Functions / Edge KV",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-UpdateKvNamespace-en"
+  },
+  {
+   "name": "UpdateKeyValue",
+   "section": "Edge Functions / Edge KV",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/edge-functions-api-ref-UpdateKeyValue-en"
+  },
+  {
+   "name": "DeleteMultiKeys",
+   "section": "Edge Functions / Edge KV",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/api-ref-detete-multikeys-en"
+  },
+  {
+   "name": "CreateSparrow",
+   "section": "Edge Functions (Legacy) / Functions",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-createsparrow"
+  },
+  {
+   "name": "ListSparrow",
+   "section": "Edge Functions (Legacy) / Functions",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-Listsparrow"
+  },
+  {
+   "name": "DeleteSparrow",
+   "section": "Edge Functions (Legacy) / Functions",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-DeleteSparrow"
+  },
+  {
+   "name": "GetSparrow",
+   "section": "Edge Functions (Legacy) / Functions",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-GetSparrow"
+  },
+  {
+   "name": "UpdateSparrow",
+   "section": "Edge Functions (Legacy) / Functions",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-UpdateSparrow"
+  },
+  {
+   "name": "ListSparrowDomains",
+   "section": "Edge Functions (Legacy) / Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-ListSparrowDomains"
+  },
+  {
+   "name": "SparrowBindDomains",
+   "section": "Edge Functions (Legacy) / Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-SparrowBindDomains"
+  },
+  {
+   "name": "SparrowUnBindDomains",
+   "section": "Edge Functions (Legacy) / Domains",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/reference-SparrowUnBindDomains"
+  },
+  {
+   "name": "DescribeBillingDetail",
+   "section": "Billing",
+   "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeBillingDetail_cn"
+  }
+ ]
+}

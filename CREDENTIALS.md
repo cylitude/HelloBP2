@@ -47,14 +47,21 @@ printf 'Account name (e.g. acme): ';               read -r name
 printf 'BytePlus Access Key: ';                    read -rs ak; echo
 printf 'BytePlus Secret Key: ';                    read -rs sk; echo
 printf 'Cloudflare API Token (Enter to skip): ';   read -rs cf; echo
-printf 'Region [ap-southeast-1]: ';                read -r region
-: "${region:=ap-southeast-1}"
+printf 'Region [singapore]: ';                     read -r region
+: "${region:=singapore}"
 printf '{\n  "access_key": "%s",\n  "secret_key": "%s",\n  "region": "%s",\n  "cloudflare": {"api_token": "%s"}\n}\n' \
   "$ak" "$sk" "$region" "$cf" > ~/.hellobp/"$name".json
 chmod 600 ~/.hellobp/"$name".json
 unset ak sk cf
 echo "saved ~/.hellobp/$name.json"
 ```
+
+Keep the region at `singapore` unless BytePlus told you otherwise: it is
+`bpctl`'s default and the one verified against live accounts. The region is part
+of the signature, so a wrong one fails as `401 SignatureDoesNotMatch`. Leave
+the Cloudflare prompt empty too and save Cloudflare tokens with
+`bpctl cf-token add <name>` instead — once any is saved, `bpctl` uses only the
+saved ones.
 
 One file holds **both** the BytePlus keys and the Cloudflare token, so switching
 accounts switches both together.
@@ -70,6 +77,31 @@ bpctl call cdn ListCdnDomains --all --config ~/.hellobp/acme.json
 
 Or just tell your agent once: **"Use `~/.hellobp/acme.json` for this job."**
 
+### Several Cloudflare tokens
+
+If you switch between Cloudflare tokens often (one per customer, say), save
+each one once under a name instead of editing files:
+
+```bash
+bpctl cf-token add acme --note "Acme Corp, expires 31 Jan"   # paste at the hidden prompt
+bpctl cf-token add globex --read-only                       # extraction only, never writes
+bpctl cf-token list --check                                 # names + the zones each can see
+bpctl cf-token default acme                                 # used when none is named
+bpctl cf-token remove globex                                # type the name to confirm
+```
+
+- On macOS the token goes into your **login Keychain**; elsewhere into
+  `~/.hellobp/cloudflare-tokens.json` (mode 600). The index
+  `~/.hellobp/cloudflare-profiles.json` holds names and flags only.
+- `add` checks the token with Cloudflare first and refuses a rejected one.
+- Agents pick a token **by name** (`--cf-profile acme`, or `profile` in MCP), or
+  find the right one with `bpctl cf-token which example.com`. They cannot add,
+  remove, unlock or change the default: those commands need a real terminal and
+  are refused from an agent's shell.
+- A token named explicitly wins over the account file; otherwise the account
+  file / environment come first and the default profile is the last fallback.
+- An account file with `"read_only": true` also locks whichever profile is used.
+
 ---
 
 ## 3. Check before you write
@@ -82,7 +114,7 @@ bpctl whoami --config ~/.hellobp/acme.json
 
 ```
 access key : AKAP****************0NzE   [/Users/you/.hellobp/acme.json]
-region     : ap-southeast-1             [/Users/you/.hellobp/acme.json]
+region     : singapore                  [/Users/you/.hellobp/acme.json]
 api token  : cfut****n052               [/Users/you/.hellobp/acme.json]
 ```
 

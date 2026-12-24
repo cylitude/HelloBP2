@@ -57,8 +57,9 @@ doing the work.
 
 **V2 covers everything V1 did.** Signing and the API callers are code. The
 migration itself — extraction, planning, execution, validation, certificates,
-cutover and WAF rules — is a set of playbooks your agent carries out. Action
-catalogs are the one planned addition.
+cutover and WAF rules — is a set of playbooks your agent carries out. `bpctl catalog`
+lists all 242 documented actions, and `bpctl mcp` serves the same tools to MCP
+clients such as Doubao Work (see `DOUBAO.md`).
 
 ---
 
@@ -88,16 +89,19 @@ It does exactly two things:
 
 1. **Puts `bpctl` on your PATH** at `~/.local/bin/bpctl`.
 2. **Writes agent context** so your agent knows the CLI exists — detecting which
-   agents you actually have and installing only for those.
+   agents you actually have and installing only for those. For Claude Code that
+   is the `hellobp2` plugin: both skills plus an approval hook, so every `--live`
+   change waits for your click in Claude Code's permission prompt.
 
-Everything it creates is a symlink or a delimited block pointing back at this
-checkout, so **`git pull` is your only update step**. Re-running is idempotent.
+Everything it installs points back at this checkout — Claude Code reads the
+plugin straight from this folder — so **`git pull` is your only update step**;
+start a new agent session afterwards. Re-running is idempotent.
 
 ### Where it installs
 
 | Agent | Target |
 |---|---|
-| Claude Code | `~/.claude/skills/hellobp2` + `hellobp2-migrate` (symlinks) |
+| Claude Code | plugin `hellobp2@hellobp-marketplace` — skills `hellobp2`, `hellobp2-migrate` and the approval hook |
 | Codex CLI | block in `~/.codex/AGENTS.md` |
 | Cursor | block in `~/.cursor/rules/hellobp2.md` |
 | Windsurf | block in `~/.windsurf/rules/hellobp2.md` |
@@ -134,7 +138,7 @@ removes the symlinks; it never touches your checkout.
 bpctl --version
 ```
 
-Expected: `bpctl 2.1.0`
+Expected: `bpctl 2.2.0`
 
 If you get `command not found`, `~/.local/bin` is not on your PATH — the
 installer prints the exact line to add. You can bypass PATH entirely at any
@@ -185,10 +189,11 @@ mkdir -p ~/.cloudflare && chmod 700 ~/.cloudflare
 printf '{"api_token":"YOUR_TOKEN"}\n' > ~/.cloudflare/config && chmod 600 ~/.cloudflare/config
 ```
 
-`CLOUDFLARE_API_TOKEN` in the environment works too. Extraction needs Zone:Read,
+`CLOUDFLARE_API_TOKEN` in the environment works too. If you use several tokens,
+save each under a name instead — `bpctl cf-token add <name>` in a terminal — and
+pick one with `--cf-profile <name>` (see CREDENTIALS.md). Extraction needs Zone:Read,
 Zone Settings:Read, DNS:Read, Page Rules:Read, Firewall Services:Read and Zone
-WAF:Read. Add DNS:Edit only to publish certificate validation records or cut DNS
-over.
+WAF:Read. Add DNS:Edit to publish certificate validation records.
 
 Credentials are never printed, echoed or logged. `bpctl whoami` shows masked
 values and reports the source of each — use it instead of inspecting the
@@ -351,10 +356,10 @@ stage's output in `migration/<zone>/` so you can review it:
 | # | Stage | What you see |
 |---|---|---|
 | 1 | Extract | what the zone uses, and any token permission gaps |
-| 2 | Plan | a coverage report: auto / manual / unsupported — **the agent stops here for your review** |
-| 3 | Execute | dry-run payloads first; a live run only after you agree |
+| 2 | Plan | a coverage report: auto / approximate / manual / unsupported — **the agent stops here for your review** |
+| 3 | Execute | dry-run payloads first; a live run only after you agree. Approximate items are approved separately |
 | 4 | Certificates | orders, DNS validation, deployment |
-| 5 | Cutover | a hostname → CNAME table, applied only with your go-ahead |
+| 5 | Cutover | **off by default** — the migration moves configuration only and DNS stays on Cloudflare. Only if you ask |
 | 6 | WAF | IP allow/block rules, with every skipped rule explained |
 
 Certificates and WAF rules also work on their own — *"Issue a wildcard
@@ -374,6 +379,12 @@ and run `ListCdnDomains` — with no mention of `bpctl` from you.
 If it does not trigger, that is a real finding: the `description` frontmatter
 needs tuning. **Report it rather than working around it** — working around it
 hides the bug.
+
+**In Claude Code, also check the approval hook.** Ask for a harmless real change,
+such as purging one cached URL, and say yes. Claude Code must show a permission
+prompt starting `HelloBP: this command uses --live` before anything is sent. If
+the change runs without that prompt, the plugin isn't installed (run
+`claude plugin list`), and that is a stop-everything bug.
 
 ### Driving it yourself
 
@@ -422,21 +433,23 @@ Two rules, both load-bearing:
 
 ```bash
 bpctl whoami                        # active account and mode, masked
-bpctl services                      # the four services and their signing details
+bpctl services                      # the five services and their signing details
 bpctl probe [service ...] --save    # verify signing against a live account
 bpctl call <service> <Action>       # invoke any BytePlus API action
 bpctl call <service> <List…> --all  # every page of a list
 bpctl cf <method> <path>            # the Cloudflare API, token kept off the command line
-bpctl catalog <service>             # list known actions (not built yet)
+bpctl catalog <service> [--grep X]  # documented actions, marked read / write / destructive
+bpctl mcp --config <account file>   # serve the same tools over MCP (see DOUBAO.md)
 ```
 
-Services: `cdn`, `waf`, `dns`, `certificate` (aliases: `cert`, `certs`).
+Services: `cdn`, `waf`, `dns`, `gtm`, `certificate` (aliases: `cert`, `certs`, `loadbalancer`).
 
 | Service | Host | Signing name | Version |
 |---|---|---|---|
 | `cdn` | `cdn.byteplusapi.com` | `CDN` | 2021-03-01 |
 | `waf` | `waf.byteplusapi.com` | `waf` | 2023-12-25 |
 | `dns` | `dns.byteplusapi.com` | `DNS` | 2018-08-01 |
+| `gtm` | `gtm.byteplusapi.com` | `gtm` | 2023-01-01 |
 | `certificate` | `open.byteplusapi.com` | `certificate_service` | 2021-06-01 |
 
 Payload options for `call`:
@@ -467,7 +480,7 @@ Payload options for `call`:
 | `12 skipped` in the test run | The official SDK is missing from that interpreter. Redo the venv in §4. |
 | Skill does not appear | Start a **new** session — instructions are read at startup. Confirm `~/.claude/skills/hellobp2/SKILL.md` resolves. |
 | Agent ignores the skill | The `description` frontmatter is not matching your phrasing. Report it; do not work around it. |
-| `bpctl catalog` returns an error | Expected — action catalogs aren't built yet. Use `bpctl call` with any action name. |
+| `WriteBlocked` | `HELLOBP_READ_ONLY` is set, or the account file has `"read_only": true`. Intended — remove it only if you mean to allow writes. |
 | Indonesia / Philippines / Vietnam / Taiwan account | Use `BYTEPLUS_REGION=ap-southeast-3`. |
 
 ---
@@ -477,8 +490,8 @@ Payload options for `call`:
 - **The migration is agent-run, not a program.** The `hellobp2-migrate`
   playbooks are the procedure and the agent follows them with `bpctl`. Review the
   stage 2 coverage report before anything is created.
-- **No action catalogs yet.** `bpctl call` reaches everything regardless; you
-  just need the action name from the BytePlus docs.
+- **The Certificate Service has no public API reference.** Its five catalogued
+  actions are the ones verified live.
 - **Payloads are checked against official models, not yet against a live
   write.** Every payload in the playbooks matches BytePlus's SDK models, but no
   create call has run against a real account yet. Treat the first live migration

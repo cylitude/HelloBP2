@@ -18,17 +18,40 @@ Record every response in `migration/<zone>/run.json`.
 > the official Terraform provider, and the veCDN API reference, which shares the
 > schema. HelloBP v1's payloads disagreed with those sources in several places;
 > where they did, the official shape is used here.
+>
+> **Checked live (2026-12-24):** a policy with `Origin`, `OriginProtocol`,
+> `Compression` (`customize`), `Cache`, `BrowserCache`, `Timeout`,
+> `ServerSentEvent` and `AreaAccessRule` as shown below was created, read back
+> unchanged, and deleted. A cache `Condition` takes **one** `ConditionRule`;
+> several values go in its `Value`, joined with `;`.
 
 ## Order
 
 ```
 1. CreateCipherTemplate   → Result.TemplateId  (cipher id)
 2. LockTemplate           { TemplateId: cipher id }
-   for each origin group:
+   for each policy group (hosts with identical config):
 3.   CreateServiceTemplate → Result.TemplateId  (policy id)
 4.   LockTemplate          { TemplateId: policy id }
 5.   AddTemplateDomain     one call per domain, HTTPS off
+   then, only for approved Approximate items:
+6. CreateRuleEngineTemplate → Result.TemplateId  (rule id): ONE per domain —
+                             an "always" first-level rule whose SubRules are
+                             that domain's rules in Cloudflare order, ≤ 10
+7. LockTemplate             { TemplateId: rule id }
+8. UpdateTemplateDomain     { Domains: [...], RuleTemplateIds: [rule id],
+                              plus ServiceTemplateId, CipherTemplateId, CertId,
+                              HTTPSSwitch, ServiceRegion as they are now }
 ```
+
+Steps 6–8 are the **Approximate** items from the plan (mapping.md section 6).
+Show them as their own list — each with the Cloudflare rule, the Rules Engine
+rule and what differs — and get the user's approval for that list separately
+from steps 1–5. Build the `Rule` string as plain JSON — the shape is in the `hellobp2`
+skill's `rule-engine.md`; no package is needed.md`. `RuleTemplateIds` is in the SDK's
+`AddTemplateDomain` and `UpdateTemplateDomain` models; it hasn't been sent to a
+live account yet, so if BytePlus rejects it, report the error exactly and leave
+those items under Approximate, not created.
 
 The encryption policy is **created** here but **bound** to domains in the
 certificate stage — BytePlus binds `CipherTemplateId` together with a `CertId`
@@ -59,7 +82,7 @@ Everything TLS-related lives inside one `HTTPS` object:
   "HTTPS": {
     "HTTP2": true,
     "OCSP": true,
-    "TlsVersion": ["tlsv1.1", "tlsv1.2", "tlsv1.3"],
+    "TlsVersion": ["tlsv1.2", "tlsv1.3"],
     "ForcedRedirect": {"EnableForcedRedirect": true, "StatusCode": "301"},
     "Hsts": {"Switch": true, "Ttl": 31536000, "Subdomain": "include"}
   },
@@ -70,7 +93,7 @@ Everything TLS-related lives inside one `HTTPS` object:
 | Field | Rule |
 |---|---|
 | `HTTPS.HTTP2` | a **boolean**. `false` whenever the zone has WebSocket on — they're incompatible |
-| `HTTPS.TlsVersion` | **lowercase**: `tlsv1.0` … `tlsv1.3`. Use `tlsv1.1`–`tlsv1.3` |
+| `HTTPS.TlsVersion` | **lowercase**: `tlsv1.0` … `tlsv1.3`. Every version from Cloudflare's `min_tls_version` up (mapping.md) — never wider than Cloudflare allowed |
 | `HTTPS.ForcedRedirect` | HTTP → **HTTPS**. Include only when Cloudflare "Always Use HTTPS" is on. `StatusCode` is a string: `301`, `302`, `303`, `307`, `308` |
 | `HTTPS.Hsts` | `Ttl` in seconds; `Subdomain` is `include` or `exclude`. Omit when the zone has no HSTS |
 | `HTTPS.OCSP` | a boolean |
@@ -97,23 +120,46 @@ Everything TLS-related lives inside one `HTTPS` object:
   ]}}],
   "OriginProtocol": "https",
   "IPv6": {"Switch": true},
-  "Websocket": {"Switch": true},
+  "Websocket": {"Switch": true, "Timeout": 100},
   "Compression": {"Switch": true, "CompressionRules": [{"CompressionAction": {
     "CompressionType": ["gzip", "br"], "CompressionFormat": "default", "CompressionTarget": "*"}}]},
+  "Cache": [{"CacheAction": {"Action": "cache", "DefaultPolicy": "force_cache", "Ttl": 86400},
+    "Condition": {"Connective": "OR", "ConditionRule": [
+      {"Object": "directory", "Operator": "match", "Type": "url", "Value": "/static/"}]}}],
+  "BrowserCache": [{"CacheAction": {"Action": "cache", "DefaultPolicy": "cache", "Ttl": 3600},
+    "Condition": {"Connective": "OR", "ConditionRule": [
+      {"Object": "directory", "Operator": "match", "Type": "url", "Value": "/static/"}]}}],
   "ResponseHeader": [{"ResponseHeaderAction": {"ResponseHeaderInstances": [
     {"Action": "set", "Key": "X-Frame-Options", "ValueType": "constant", "Value": "DENY"}]}}],
   "RedirectionRewrite": {"Switch": true, "RedirectionRule": [{"RedirectionAction": {
     "RedirectCode": "301", "SourcePath": "/old-page", "TargetHost": "example.com",
-    "TargetPath": "/new-page", "TargetProtocol": "https"}}]},
+    "TargetPath": "/new-page", "TargetProtocol": "https",
+    "TargetQueryComponents": {"Action": "exclude", "Value": "*"}}}]},
   "OriginRewrite": {"Switch": true, "OriginRewriteRule": [{"OriginRewriteAction": {
     "RewriteType": "rewrite_path", "SourcePath": "^/api/(.*)$", "TargetPath": "/v2/$1"}}]},
+  "Timeout": {"Switch": true, "TimeoutRules": [{"TimeoutAction": {"HttpTimeout": 125, "TcpTimeout": 2}}]},
+  "ServerSentEvent": {"Switch": true},
+  "AreaAccessRule": {"Switch": true, "RuleType": "deny", "Area": ["RUS", "PRK"]},
   "IpAccessRule": {"Switch": true, "RuleType": "deny", "Ip": ["192.0.2.1", "198.51.100.0/24"]},
   "UaAccessRule": {"Switch": true, "RuleType": "deny", "UserAgent": ["*badbot*"], "IgnoreCase": true},
   "RefererAccessRule": {"Switch": true, "RuleType": "deny", "Referers": ["spam.example.net"], "AllowEmpty": false}
 }
 ```
 
-Include only the blocks the plan calls for.
+**Refusals seen live (2026-12-24)** — each one rejects the whole policy:
+
+| Error | Fix |
+|---|---|
+| `OperationDenied.AccessControlDenied.OriginRewrite` ("whitelist/beta feature") | The account isn't allowed `OriginRewrite`. Only BytePlus can enable it — tell the user, and don't retry in a loop. If they can't, drop the block and list the rewrites as manual. Other features can be gated the same way |
+| `…RedirectionAction.TargetQueryComponents.Empty` | Every redirect needs `TargetQueryComponents`: `{"Action": "include", "Value": "*"}` keeps the query string, `{"Action": "exclude", "Value": "*"}` drops it (Cloudflare `preserve_query_string: false`) |
+| `Websocket timeout range 0-300` | `Websocket` needs `Timeout` (seconds, 0–300): Cloudflare's `proxy_read_timeout` (default 100), capped at 300 |
+| `InvalidParameter.Compression.CompressionRules.ContentType` | Only **one** compression rule without a `Condition` per policy. Merge content-type rules into it (mapping.md, compression) |
+| `InvalidParameter.Cache.Condition.ConditionRule.Length` | One `ConditionRule` per cache rule; join values with `;` |
+
+Include only the blocks the plan calls for. `Cache` and `BrowserCache` come from cache rules,
+conditional `CompressionRules` from compression rules (mapping.md, section 4). Set `HttpsPort` / `HttpPort` from
+the group's origin port when an origin rule changed it (mapping.md, origin
+rules) — as a string.
 
 **Access rules** — `Switch`, `RuleType` and the list are all required:
 
@@ -168,6 +214,11 @@ that origin must be replaced before cutover.
 
 ### 5. AddTemplateDomain — once per domain
 
+Only the plan's `cdn_domains`. Never add a name from `already_on_byteplus` or a
+DNS-only record — re-check against `ListCdnDomains --all` right before the
+first live call, and skip (and report) any name that is already there.
+
+
 ```json
 {
   "Domain": "example.com",
@@ -187,7 +238,7 @@ that origin must be replaced before cutover.
 
 ## When a step fails
 
-- A failed create, lock or add **skips the rest of that origin group only**.
+- A failed create, lock or add **skips the rest of that policy group only**.
   Carry on with the other groups — one bad origin must not block the zone.
 - A failed `AddTemplateDomain` for one domain doesn't stop the other domains in
   the group.
@@ -216,7 +267,7 @@ bpctl call cdn DescribeCdnConfig -p Domain=example.com
 | Check | Pass when |
 |---|---|
 | Every plan domain exists | each `cdn_domains` entry appears in the listing |
-| Delivery policy attached | the domain's `ServiceTemplateId` is the id created for its group |
+| Delivery policy attached | `DescribeTemplateDomains` → `Result.Domains[].Templates[].TemplateId` is the id created for its group (`ListCdnDomains` doesn't show it) |
 | Deployed | `Status` is `online` and `ConfigStatus` is `FullDeployed` |
 | Nothing silently truncated | the listing's `complete` is `true` |
 | Rules took effect | `DescribeCdnConfig` shows `IpAccessRule.Switch: true` with the expected `Ip` list — a rule you sent but don't see was ignored |
@@ -228,5 +279,6 @@ The encryption-policy binding is checked in the certificate stage, where it
 happens.
 
 Then report, alongside the checklist: any dry-run steps (nothing was created),
-every manual item from the plan's coverage, and every warning. A validation that
+which Approximate items were created and which the user declined, every manual
+item from the plan's coverage, and every warning. A validation that
 passes with manual items outstanding is not a finished migration — say so.

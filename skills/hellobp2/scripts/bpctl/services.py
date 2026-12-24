@@ -17,7 +17,8 @@ as folklore.
   CDN   https://docs.byteplus.com/en/docs/byteplus-cdn/reference-send-api-requests
   WAF   https://docs.byteplus.com/en/docs/waf/common_request_parameters
   DNS   https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-calling-an-api-with-http-requests
-  Cert  https://docs.byteplus.com/en/docs/certificate-center/
+  GTM   https://docs.byteplus.com/en/docs/byteplus-dns-suite/FvV-sD
+  Cert  no public API reference; see the CDN Certificate Center overview
 """
 
 from __future__ import annotations
@@ -61,6 +62,16 @@ class ServiceSpec:
     # ("CertificateGetInstance"), which hides the Get/List/Describe verb that
     # read-vs-write detection keys off. Stripped before that check.
     action_prefix: str = ""
+    # Reads whose verb is not one of client.READ_PREFIXES (GTM's
+    # "ReadProbeTaskDetail"). Listed by name rather than widening the prefixes:
+    # an unknown verb must keep defaulting to "write".
+    read_actions: frozenset = frozenset()
+    # A service that documents one signing region regardless of the account's
+    # own (GTM signs as ap-southeast-1). None means: use the credentials' region.
+    signing_region: str | None = None
+    # The page-number field List actions take. Not consistent across products:
+    # a List call given the wrong one returns page 1 every time.
+    page_param: str = "PageNum"
     notes: str = ""
 
 
@@ -70,7 +81,7 @@ SERVICES: dict[str, ServiceSpec] = {
         host="cdn.byteplusapi.com",
         signing_name="CDN",
         version="2021-03-01",
-        doc="https://docs.byteplus.com/en/docs/byteplus-cdn/reference-api-overview",
+        doc="https://docs.byteplus.com/en/docs/byteplus-cdn/learning_path_api_en",
         notes=(
             "All CDN actions are POST to '/' with Action and Version in the "
             "query string and the payload as a JSON body."
@@ -83,6 +94,7 @@ SERVICES: dict[str, ServiceSpec] = {
         version="2023-12-25",
         doc="https://docs.byteplus.com/en/docs/waf/common_request_parameters",
         alt_hosts=("open.byteplusapi.com",),
+        page_param="Page",
         notes=(
             "Docs specify waf.byteplusapi.com. HelloBP v1 used "
             "open.byteplusapi.com and worked; both hosts resolve. "
@@ -95,6 +107,7 @@ SERVICES: dict[str, ServiceSpec] = {
         signing_name="DNS",
         version="2018-08-01",
         doc="https://docs.byteplus.com/en/docs/byteplus-dns-suite/reference-calling-an-api-with-http-requests",
+        page_param="PageNumber",
         get_actions=frozenset(
             {
                 "ListZones",
@@ -117,12 +130,27 @@ SERVICES: dict[str, ServiceSpec] = {
             "every parameter in the signed query string with an empty body."
         ),
     ),
+    "gtm": ServiceSpec(
+        key="gtm",
+        host="gtm.byteplusapi.com",
+        signing_name="gtm",
+        version="2023-01-01",
+        doc="https://docs.byteplus.com/en/docs/byteplus-dns-suite/FvV-sD",
+        read_actions=frozenset({"ReadProbeTaskDetail"}),
+        signing_region="ap-southeast-1",
+        page_param="PageNumber",
+        notes=(
+            "BytePlus GTM (Global Traffic Manager) — pools, routing rules and "
+            "health-check probes. The Cloudflare Load Balancing equivalent. Its "
+            "own host and version, separate from DNS; every action is POST."
+        ),
+    ),
     "certificate": ServiceSpec(
         key="certificate",
         host="open.byteplusapi.com",
         signing_name="certificate_service",
         version="2021-06-01",
-        doc="https://docs.byteplus.com/en/docs/certificate-center/",
+        doc="https://docs.byteplus.com/en/docs/byteplus-cdn/docs-certificate-center-overview",
         get_actions=frozenset(
             {
                 "CertificateGetDcvParam",
@@ -148,6 +176,8 @@ ALIASES = {
     "cdn": "cdn",
     "waf": "waf",
     "dns": "dns",
+    "gtm": "gtm",
+    "loadbalancer": "gtm",
 }
 
 

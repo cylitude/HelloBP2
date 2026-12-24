@@ -3,10 +3,13 @@
 #
 # Installs two things:
 #   1. `bpctl` on PATH — a plain CLI, usable by any agent that can run a shell.
-#   2. Agent context files — so the agent knows the CLI exists and how to use it.
+#   2. Agent context — so the agent knows the CLI exists and how to use it.
+#      Claude Code gets the hellobp2 plugin: both skills plus a hook that makes
+#      every real change (--live) wait for your approval.
 #
-# Everything is a symlink back into this checkout, so `git pull` updates the
-# install with no reinstall step. Re-running is safe and idempotent.
+# Everything points back into this checkout (Claude Code reads the plugin from
+# this folder), so `git pull` updates the install with no reinstall step.
+# Re-running this script is safe and idempotent.
 #
 # Usage:
 #   ./install.sh                       # auto-detect agents, user scope
@@ -50,6 +53,15 @@ run() {
         printf '  %swould:%s %s\n' "$DIM" "$RST" "$*"
     else
         "$@"
+    fi
+}
+
+# Same, but keeps the command's own chatter off the screen.
+runq() {
+    if [ "$DRY_RUN" = 1 ]; then
+        printf '  %swould:%s %s\n' "$DIM" "$RST" "$*"
+    else
+        "$@" >/dev/null
     fi
 }
 
@@ -102,7 +114,7 @@ target_for() {
 
     case "$_agent" in
         claude)
-            _kind=skill
+            _kind=plugin
             if [ "$SCOPE" = user ]; then _path="$HOME/.claude/skills"
             else _path="$PWD/.claude/skills"; fi ;;
         agents)   _kind=doc;  _path="$_base/AGENTS.md" ;;
@@ -165,6 +177,41 @@ install_skill() {
     for _s in hellobp2 hellobp2-migrate; do
         run ln -sfn "$SKILLS/$_s" "$_dir/$_s"
         ok "$_dir/$_s"
+    done
+}
+
+# Claude Code: install the plugin from this checkout. Skill links from older
+# installs are removed, or Claude Code would list every skill twice — and the
+# linked copies would come without the approval hook.
+install_plugin() {
+    _dir="$1"
+    if ! command -v claude >/dev/null 2>&1; then
+        warn "claude CLI not found — linking the skills instead."
+        warn "Without the plugin there is no approval hook: --live changes will not ask first."
+        install_skill "$_dir"
+        return 0
+    fi
+    if [ "$SCOPE" = user ]; then _cs=user; else _cs=project; fi
+    if claude plugin marketplace list 2>/dev/null | grep -q "hellobp-marketplace"; then
+        runq claude plugin marketplace update hellobp-marketplace
+        ok "marketplace hellobp-marketplace (refreshed)"
+    else
+        runq claude plugin marketplace add "$REPO" --scope "$_cs"
+        ok "marketplace hellobp-marketplace → $REPO"
+    fi
+    if claude plugin list 2>/dev/null | grep -q "hellobp2@hellobp-marketplace"; then
+        runq claude plugin update hellobp2@hellobp-marketplace --scope "$_cs"
+        ok "plugin hellobp2 (updated)"
+    else
+        runq claude plugin install hellobp2@hellobp-marketplace --scope "$_cs"
+        ok "plugin hellobp2 — skills hellobp2, hellobp2-migrate + approval hook"
+    fi
+    for _s in hellobp2 hellobp2-migrate; do
+        _p="$_dir/$_s"
+        if [ -L "$_p" ] && [ "$(readlink "$_p")" = "$SKILLS/$_s" ]; then
+            run rm -f "$_p"
+            ok "removed old skill link $_p"
+        fi
     done
 }
 
@@ -233,6 +280,12 @@ do_uninstall() {
     say "Removing HelloBP 2.0"
     run rm -f "$BIN_DIR/bpctl" && ok "$BIN_DIR/bpctl"
 
+    if command -v claude >/dev/null 2>&1 &&
+       claude plugin list 2>/dev/null | grep -q "hellobp2@hellobp-marketplace"; then
+        runq claude plugin uninstall hellobp2@hellobp-marketplace && ok "plugin hellobp2"
+        runq claude plugin marketplace remove hellobp-marketplace && ok "marketplace hellobp-marketplace"
+    fi
+
     for _scope_base in "$HOME" "$PWD"; do
         for _s in hellobp2 hellobp2-migrate; do
             _p="$_scope_base/.claude/skills/$_s"
@@ -294,18 +347,18 @@ for _agent in $(resolve_agents); do
     _path="$(printf '%s' "$_t" | cut -f2)"
     _any=1
     case "$_kind" in
-        skill) install_skill "$_path" ;;
-        doc)   install_doc   "$_path" ;;
+        plugin) install_plugin "$_path" ;;
+        skill)  install_skill  "$_path" ;;
+        doc)    install_doc    "$_path" ;;
     esac
 done
 [ "$_any" = 0 ] && warn "no agents selected — try --agent all"
 
 say ""
 say "Verify:"
-say "  ${DIM}bpctl --version${RST}          → bpctl 2.0.0-phase1"
+say "  ${DIM}bpctl --version${RST}          → bpctl 2.2.0"
 say "  ${DIM}bpctl whoami${RST}             → masked credentials and mode"
 say ""
-say "Then set credentials and probe once:"
-say "  ${DIM}export BYTEPLUS_ACCESS_KEY=...  BYTEPLUS_SECRET_KEY=...${RST}"
-say "  ${DIM}bpctl probe --save${RST}"
+say "Then create an account file (see CREDENTIALS.md) and probe once:"
+say "  ${DIM}bpctl probe --save --config ~/.hellobp/<account>.json${RST}"
 say ""

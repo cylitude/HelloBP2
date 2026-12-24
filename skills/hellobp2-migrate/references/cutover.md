@@ -1,5 +1,9 @@
 # Stage 5 — Cut DNS over
 
+> **Out of scope by default.** The migration moves configuration only; DNS stays
+> on Cloudflare and switching traffic is the customer's. Use this stage only when
+> the user explicitly asks you to switch traffic or move DNS.
+
 Switching DNS moves real traffic. Do it last, after the certificate stage, and
 only with the user's explicit go-ahead for each zone.
 
@@ -10,7 +14,8 @@ bpctl call cdn ListCdnDomains --all
 ```
 
 For each hostname in the plan's `cdn_domains`, record the BytePlus `Cname` and
-`Status`:
+`Status`. **Only those hostnames are switched.** DNS-only records and names
+already on BytePlus (`already_on_byteplus`) stay exactly as they are.
 
 | Condition | Ready? |
 |---|---|
@@ -25,6 +30,12 @@ Also confirm, before offering to switch anything:
   Cutting over without one breaks HTTPS for every visitor.
 - **No placeholder origins.** A Worker group still pointing at `127.0.0.1`
   will serve errors.
+- **Authenticated Origin Pulls is off**, or the origin no longer requires
+  Cloudflare's client certificate. Otherwise the origin refuses BytePlus and
+  every request fails.
+- **Email Routing** keeps working while Cloudflare stays the DNS provider. If
+  the user is moving the zone to BytePlus DNS, MX must point to a real mail
+  provider first.
 - **The listing is complete** (`complete: true`).
 
 Write `migration/<zone>/cutover.json` with one entry per hostname: current

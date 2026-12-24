@@ -32,7 +32,7 @@ Otherwise call the script directly — it needs no installation:
 python3 <repo>/skills/hellobp2/scripts/bpctl.py --version
 ```
 
-Expected: `bpctl 2.1.0`. Resolve the path once and reuse it; your working
+Expected: `bpctl 2.2.0`. Resolve the path once and reuse it; your working
 directory is usually the user's project, not this repo.
 
 ## Credentials
@@ -141,6 +141,26 @@ bpctl cf post /zones/<zone_id>/dns_records \
 **Never paste the token into a `curl` command.** That is the leak `bpctl cf`
 exists to prevent — use it, or tell the user to put the token in the file.
 
+### Several Cloudflare tokens — pick one by name
+
+The owner can save one token per customer under a name. Values go to the macOS
+Keychain; only names are visible.
+
+```bash
+bpctl cf-token list --check                  # names, which is default, zones each can see
+bpctl cf-token which example.com             # which saved token can see this zone
+bpctl cf --cf-profile acme get /zones        # use that one
+```
+
+**Before working on a zone, find its token with `cf-token which <zone>`** and pass
+`--cf-profile` on every `bpctl cf` call for that job. Through MCP, the same is
+`cloudflare_profiles {zone}` then `cloudflare_call {profile}`.
+
+`cf-token add | remove | default | lock | unlock` only work for a person at a
+terminal; from an agent they are refused. If no saved token can see the zone,
+tell the user to run `bpctl cf-token add <name>` themselves — never ask them to
+paste a token into the conversation.
+
 The read/write split is the HTTP method: `GET` and `HEAD` are reads, everything
 else is a write and needs `--live`. Output is the same envelope as `bpctl call`,
 so branch on `ok` either way.
@@ -164,6 +184,7 @@ if you ever call the API another way, do not branch on HTTP status alone.
 | `cdn` | `cdn.byteplusapi.com` | `CDN` | 2021-03-01 |
 | `waf` | `waf.byteplusapi.com` | `waf` | 2023-12-25 |
 | `dns` | `dns.byteplusapi.com` | `DNS` | 2018-08-01 |
+| `gtm` | `gtm.byteplusapi.com` | `gtm` | 2023-01-01 |
 | `certificate` | `open.byteplusapi.com` | `certificate_service` | 2021-06-01 |
 
 Aliases: `cert`, `certs`. `bpctl services` prints this with per-service notes.
@@ -276,5 +297,6 @@ loudly before cutover.
 | `401 InvalidAccessKey` | Key not recognised. Confirm it is active and that both halves are from the same pair. |
 | `403` | Signature accepted; the **account** lacks permission. Check the key's policy. |
 | `404 InvalidActionOrVersion` | No such action at that version. Check spelling against the product docs. |
-| `bpctl catalog` errors | Expected — action catalogs aren't built yet. Use `bpctl call`. |
+| `WriteBlocked` | The process (`HELLOBP_READ_ONLY`) or the account file (`"read_only": true`) is read-only. Tell the user; never unset it yourself. |
+| `403 AccessDenied` on `gtm` | Signing worked; the key has no GTM permission or GTM is not activated. |
 | Indonesia / Philippines / Vietnam / Taiwan account | Use `BYTEPLUS_REGION=ap-southeast-3`. |

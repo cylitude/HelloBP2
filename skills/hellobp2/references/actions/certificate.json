@@ -1,0 +1,29 @@
+{
+ "service": "certificate",
+ "source": "HelloBP2 live testing — see hellobp2-migrate/references/ssl.md",
+ "scraped": "2026-12-21",
+ "count": 5,
+ "actions": [
+  {
+   "name": "CertificateAddFreeInstance",
+   "section": "Free DV certificates (no public API reference)"
+  },
+  {
+   "name": "CertificateGetDcvParam",
+   "section": "Free DV certificates (no public API reference)"
+  },
+  {
+   "name": "CertificateGetInstance",
+   "section": "Free DV certificates (no public API reference)"
+  },
+  {
+   "name": "CertificateGetQuota",
+   "section": "Free DV certificates (no public API reference)"
+  },
+  {
+   "name": "CertificateGetQuotaDetail",
+   "section": "Free DV certificates (no public API reference)"
+  }
+ ],
+ "note": "BytePlus publishes no API reference for the Certificate Service. These five actions are verified live. There is no list endpoint: enumerate certificates with cdn ListCdnCertInfo."
+}

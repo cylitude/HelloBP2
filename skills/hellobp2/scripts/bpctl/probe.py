@@ -18,6 +18,7 @@ Nothing here writes to BytePlus. Every action used is a List/Describe/Get.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -47,6 +48,13 @@ PROBES = {
         "action": "ListZones",
         "payload": {"PageSize": 1, "PageNumber": 1},
         "tolerate_errors": (),
+    },
+    # GTM needs its own IAM grant. A key without one gets 403 AccessDenied —
+    # which still proves the signature was accepted, and is what the probe needs.
+    "gtm": {
+        "action": "ListGtms",
+        "payload": {"PageSize": 1, "PageNumber": 1},
+        "tolerate_errors": ("AccessDenied",),
     },
     "certificate": {
         "action": "CertificateGetInstance",
@@ -246,6 +254,39 @@ def _settle(report: dict) -> None:
             field_name = topic.rsplit(".", 1)[-1]
             if field_name in observed and observed[field_name] is not None:
                 entry["resolved"] = repr(observed[field_name])
+
+
+def verified_dir() -> Path:
+    return Path(os.environ.get("HELLOBP_VERIFIED_DIR") or (Path.home() / ".byteplus"))
+
+
+def account_id(credentials) -> str:
+    """A stable, non-secret name for an account: a hash of its access key."""
+    import hashlib
+    return hashlib.sha256((credentials.access_key or "").encode()).hexdigest()[:16]
+
+
+def verified_path(credentials) -> Path:
+    """Where this account's probe results live. One file per account, so probing
+    a second account never overwrites the first one's answers."""
+    return verified_dir() / "verified" / f"{account_id(credentials)}.json"
+
+
+def legacy_path() -> Path:
+    return verified_dir() / VERIFIED_FILENAME
+
+
+def load_for(credentials) -> tuple:
+    """(report, path, shared). Falls back to the old shared file, flagged, until
+    this account has been probed with --save."""
+    own = verified_path(credentials)
+    report = load(own)
+    if report:
+        return report, own, False
+    old = load(legacy_path())
+    if old and not old.get("account"):
+        return old, legacy_path(), True
+    return {}, own, False
 
 
 def save(report: dict, path: Path) -> Path:

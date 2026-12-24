@@ -29,7 +29,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-from . import signer
+from . import guard, signer
 from .services import ServiceSpec, method_for, resolve
 
 # Action name prefixes that only read. Anything not matching one of these is
@@ -77,6 +77,8 @@ def is_write_action(action: str, spec: ServiceSpec | None = None) -> bool:
     Service's ``CertificateGetInstance`` is a read, but the ``Get`` verb is
     hidden behind ``Certificate``. Strip the service's known prefix first.
     """
+    if spec and action in spec.read_actions:
+        return False
     name = action
     if spec and spec.action_prefix and name.startswith(spec.action_prefix):
         stripped = name[len(spec.action_prefix):]
@@ -133,8 +135,12 @@ class Client:
         retries: int = 2,
         host_overrides: dict | None = None,
         sign_host: bool = False,
+        surface: str = "cli",
     ):
         self.credentials = credentials
+        # Recorded in the audit log, so a write can be traced to the CLI or
+        # to an agent driving the MCP server.
+        self.surface = surface
         self.live = live
         self.timeout = timeout
         self.retries = retries
@@ -191,7 +197,8 @@ class Client:
             body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
             content_type = "application/json"
 
-        if not self.live and is_write_action(action, spec):
+        write = is_write_action(action, spec)
+        if not self.live and write:
             return Response(
                 ok=True,
                 action=action,
@@ -216,13 +223,18 @@ class Client:
             )
 
         self.credentials.require()
+        if write:
+            try:
+                guard.enforce_live_write(self.credentials, what=f"{spec.key}:{action}")
+            except guard.WriteBlocked as exc:
+                raise BytePlusError(str(exc), code="WriteBlocked", hint=exc.hint) from exc
         started = time.monotonic()
 
         signed = signer.sign(
             method=http_method,
             host=target_host,
             service=spec.signing_name,
-            region=self.credentials.region,
+            region=spec.signing_region or self.credentials.region,
             access_key=self.credentials.access_key,
             secret_key=self.credentials.secret_key,
             query=params,
@@ -233,15 +245,37 @@ class Client:
         )
         self.last_signed = signed
 
-        status, headers, raw = self._send(signed)
-        elapsed = int((time.monotonic() - started) * 1000)
+        audit = None
+        if write:
+            audit = {
+                "surface": self.surface,
+                "service": spec.key,
+                "action": action,
+                "account": guard.account_label(self.credentials),
+                "account_source": self.credentials.sources.get("access_key"),
+                "payload": guard.redact(payload, action=action),
+                "payload_sha256": guard.payload_digest(payload),
+            }
 
         try:
-            parsed = json.loads(raw) if raw else {}
-        except json.JSONDecodeError:
-            parsed = {"_raw": raw.decode("utf-8", "replace")[:4000]}
+            status, headers, raw = self._send(signed)
+            elapsed = int((time.monotonic() - started) * 1000)
 
-        self._raise_for_error(status, headers, parsed, spec, action, signed)
+            try:
+                parsed = json.loads(raw) if raw else {}
+            except json.JSONDecodeError:
+                parsed = {"_raw": raw.decode("utf-8", "replace")[:4000]}
+
+            self._raise_for_error(status, headers, parsed, spec, action, signed)
+        except BytePlusError as exc:
+            if audit is not None:
+                guard.audit({**audit, "ok": False, "status": exc.status, "code": exc.code,
+                             "request_id": exc.request_id})
+            raise
+
+        if audit is not None:
+            guard.audit({**audit, "ok": True, "status": status,
+                         "request_id": (parsed.get("ResponseMetadata") or {}).get("RequestId")})
 
         return Response(
             ok=True,
@@ -429,9 +463,11 @@ def _reported_total(result: dict):
 
 
 def list_all(client, service, action, payload=None, *, page_size=100,
-             page_param="PageNum", size_param="PageSize", max_pages=200) -> dict:
+             page_param=None, size_param="PageSize", max_pages=200) -> dict:
     """Read every page of a List* action. ``complete`` is False if Total was never reached."""
+    page_param = page_param or resolve(service).page_param
     items, key, total, pages, page = [], None, None, 0, 1
+    previous, warning = None, None
     while pages < max_pages:
         request = dict(payload or {})
         request[page_param] = page
@@ -439,6 +475,15 @@ def list_all(client, service, action, payload=None, *, page_size=100,
         result = (client.call(service, action, request).body or {}).get("Result") or {}
         chunk, found = extract_items(result)
         key = key or found
+        # A page identical to the last one means the action ignored the page
+        # field. Stop rather than return the same rows again as if they were new.
+        fingerprint = json.dumps(chunk, sort_keys=True, default=str)
+        if chunk and fingerprint == previous:
+            warning = (f"page {page} repeated page {page - 1}: {action} ignores {page_param!r}. "
+                       "Rows returned are page 1 only — pass the right page field with -p.")
+            total = total if total is not None else -1
+            break
+        previous = fingerprint
         if isinstance(result, dict) and _reported_total(result) is not None:
             total = _reported_total(result)
         items.extend(chunk)
@@ -451,11 +496,15 @@ def list_all(client, service, action, payload=None, *, page_size=100,
         elif len(chunk) < page_size:
             break
         page += 1
-    return {
+    listing = {
         "items": items,
         "count": len(items),
-        "total": total if total is not None else len(items),
-        "complete": total is None or len(items) >= total,
+        "total": total if total not in (None, -1) else len(items),
+        "complete": warning is None and (total is None or len(items) >= total),
         "pages": pages,
         "items_key": key,
+        "page_param": page_param,
     }
+    if warning:
+        listing["warning"] = warning
+    return listing

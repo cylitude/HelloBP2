@@ -104,49 +104,110 @@ Workers and Snippets (port to Edge Functions by hand), rate limiting (use WAF
 
 ## Payload shape
 
-The `Rule` field of `CreateRuleEngineTemplate` is an **encoded string**, not a
-JSON object. BytePlus publishes a helper that builds it:
+The `Rule` field of `CreateRuleEngineTemplate` is a **JSON string**: build the
+object below and `json.dumps` it. That is all BytePlus's `cdn_rule_engine_sdk`
+does (its `Rule.encode_to_string()` is `json.dumps(rule.encode())`) — checked
+2026-12-24 against `cdn_rule_engine_sdk` 0.0.4 on 12 real rules: byte-identical.
+**No package is needed.**
+
+```json
+{
+  "Desc": "Cache /static/ for 7 days",
+  "IfBlock": {
+    "Condition": {"IsGroup": false,
+                  "Condition": {"Object": "path", "Operator": "prefix_match", "Value": ["/static/"]}},
+    "Actions": [{"Action": "cache_time", "Groups": [{"Dimension": "cache_time", "GroupParameters": [
+      {"Parameters": [{"Name": "ttl", "Values": ["604800"]},
+                      {"Name": "ttl_unit", "Values": ["sec"]},
+                      {"Name": "cache_policy", "Values": ["default"]},
+                      {"Name": "force_cache", "Values": ["false"]}]}]}]}],
+    "SubRules": []
+  },
+  "ElseBlock": {"Actions": [], "SubRules": []}
+}
+```
+
+- **A leaf condition** is `{"IsGroup": false, "Condition": {"Object", "Operator", "Value": [...]}}`;
+  add `"Name"` for `request_header` / `query_string` / `response_header`
+  (the header or parameter name), `"IgnoreCase": true` where it applies.
+- **A group** is `{"IsGroup": true, "Connective": "and" | "or", "ConditionGroups": [ …leaves or groups… ]}`
+  — nest groups for `a and (b or c)`.
+- **An action** is `{"Action": X, "Groups": [{"Dimension": X, "GroupParameters": [{"Parameters": [{"Name", "Values": [strings]}]}]}]}`.
+  Every value is a **string**, including numbers and booleans. `cache_key` is
+  the one action with several dimensions (`query_string`, `request_path`,
+  `request_header`, `cookie`).
+- `Desc` is free text; keep `ElseBlock` empty.
+
+Action parameters (from BytePlus's own examples):
+
+| Action | Parameters |
+|---|---|
+| `redirect_request` | `source_path`, `target_path`, `status_code`, `protocol` (`http`/`https`/`follow_client`), `target_host`, `target_query_action` (`include_all`/`exclude_all`/`include_part`/`exclude_part`), `target_query_values` |
+| `request_header`, `response_header`, `origin_request_header`, `origin_response_header` | `action` (`set`/`delete`/`append`), `header_name`, `header_value` |
+| `cache_time` | `cache_policy` (`default`/`origin_first`/`no_cache`). `default` needs `ttl`, `ttl_unit` (`sec`/`min`/`hour`/`day`) **and `force_cache`** (refused without it); `origin_first` takes `replenish`; `no_cache` takes nothing else — use it for "don't cache", not `ttl: 0`. Optional `set_cookie_no_cache` |
+| `cache_key` | per dimension: `query_action` + `query_names`, `source_path` + `target_path`, `header_names`, `cookie_action` + `cookie_names`, each with `ignore_case` |
+| `compression` | `methods` (`gzip`, `brotli`), `format` (`default`/`customize`), `content_types`, `min_file_size` + `min_file_size_unit` |
+| `deny_access` | `status_code` |
+| `redirect_protocol` | `status_code`, `protocol` |
+| `origin_tcp_timeout` / `origin_http_timeout` | `connect_timeout` / `read_timeout` + `_unit` |
+| `download_speed_limit` | `rate`, `rate_unit`, `after_size`, `after_size_unit` |
+| `video_drag`, `origin_range`, `origin_follow` | `switch` |
+
+**What the Rules Engine cannot do** — there is no action for these, so they
+are not Rules Engine items: rewriting the origin **path** (use the policy's
+`OriginRewrite`, which takes a regex — a Cloudflare `wildcard_replace` such as
+`/legacy/*` → `/${1}` is `^/legacy/(.*)$` → `/$1`), changing the origin
+**port**, and turning compression **off**.
 
 ```bash
-pip install cdn_rule_engine_sdk
+bpctl call cdn CreateRuleEngineTemplate --body-file rule.json
+# rule.json: {"Project": "default", "Title": "static_cache", "Rule": "<the JSON above, as a string>"}
 ```
 
-```python
-from cdn_rule_engine_sdk.rule_engine.Rule import Rule, Condition, Action
-from cdn_rule_engine_sdk.rule_engine.Const import Const
+### Checked live (2026-12-24)
 
-rule = Rule()
-rule.desc = "Cache /static/* for 7 days"
-rule.if_block.condition = Condition({
-    "IsGroup": False,
-    "Connective": Const.ConnectiveAnd,
-    "Condition": {
-        "Object": Const.ConditionHTTPPath,
-        "Operator": Const.OperatorPrefixMatch,
-        "Value": ["/static/"],
-    },
-})
-rule.if_block.actions.append(Action({
-    "Action": Const.ActionCacheTime,
-    "Groups": [{
-        "Dimension": Const.ActionCacheTime,
-        "GroupParameters": [{"Parameters": [
-            {"Name": "ttl", "Values": ["604800"]},
-            {"Name": "ttl_unit", "Values": ["sec"]},
-            {"Name": "cache_policy", "Values": [Const.CacheDefault]},
-        ]}],
-    }],
-}))
-
-payload = {"Project": "default", "Title": "static-cache", "Rule": rule.encode_to_string()}
-```
-
-Then submit the encoded result:
-
-```bash
-bpctl call cdn CreateRuleEngineTemplate --body-file /tmp/rule.json
-```
-
-`cdn_rule_engine_sdk` is the one place bpctl's zero-dependency rule does not
-hold — the encoding is not documented independently of the SDK. Treat it as an
-optional extra, needed only for Rules Engine work.
+- **`regex_match` / `regex_not_match` conditions are allowlisted**:
+  `OperationDenied.AccessControlDenied.RuleEngine.Regex` ("whitelist/beta
+  feature") on an account without it. Don't reach for regex for a "contains"
+  test. For `http_ua`, `http_referer`, `http_origin` and `request_header`, use
+  **`equal` with `*` at the start and/or end** — `["*session=*"]` is
+  "contains `session=`"; several values are OR'd. (`match` is not a valid
+  operator for those objects; it is for `client_ip`, `client_area`,
+  `request_time`.)
+- `redirect_request.source_path` is always a regex (`^/old$`, `^/docs/(.*)$`
+  with `$1` in `target_path`) and is **not** gated by that allowlist — accepted
+  on an account without `RuleEngine.Regex`. The readback adds
+  `append_query: redirect_request_not_set_query`.
+- **Cloudflare bulk redirect → `redirect_request`:** `subpath_matching` →
+  condition `path prefix_match ["/old"]` + `source_path "^/old(/.*)?$"`;
+  `preserve_path_suffix: true` → `target_path "/new$1"`, **false → `"/new"`**
+  (every subpath lands on the target itself); `preserve_query_string` →
+  `target_query_action include_all` / `exclude_all`; the status code carries over.
+- A template not yet locked can be corrected with `UpdateRuleEngineTemplate`
+  `{TemplateId, Title, Rule}`; read it back before `LockTemplate`.
+- **One rule template per domain, rules as sub-rules, at most 10.** A
+  template's `Rule` is one first-level rule. To give a domain several rules,
+  make the first-level rule `{"Object": "always"}` with no actions and put each
+  Cloudflare rule in `IfBlock.SubRules`, **in Cloudflare's order**, which
+  BytePlus keeps. Limits seen live 2026-12-24, both enforced only by
+  `UpdateTemplateDomain` (the template is created and locked without
+  complaint):
+  - more than 10 sub-rules under one first-level rule →
+    `InvalidParameter.RuleEngine.Rules.SubRuleTotalCount`;
+  - 11 rules on a domain, whether as 11 templates or as 7 + 4 sub-rules in two
+    templates → `QuotaExceeded.Domain.RuleCount`. One template of 7 was
+    accepted. Plan for **at most 10 rules per domain**.
+- **Over 10? Merge before you drop.** Redirects that share status code,
+  protocol, host and query handling can share one `redirect_request` with a
+  regex: `^/old-(05|13)(/.*)?$` → `/new-$1` (no path suffix) or `/new-$1$2`
+  (keep the suffix), with condition `path prefix_match ["/old-05","/old-13"]`.
+  Only when the targets follow from the capture; otherwise the extras are
+  Manual, and the report says which.
+- The readback adds defaults (`IgnoreCase: false`, `Stage`, `Phase`, `Module`,
+  `Connective` on leaves). Compare ignoring those.
+- **Attaching**: `CreateRuleEngineTemplate` → `LockTemplate` →
+  `UpdateTemplateDomain` with `RuleTemplateIds: [id]` (array). That call
+  **replaces the domain's whole binding**: send `ServiceTemplateId`,
+  `CipherTemplateId`, `CertId`, `HTTPSSwitch: "on"` and `ServiceRegion` as they
+  are now (read them from `DescribeTemplateDomains`), or HTTPS and the policies
+  come off. Checked: HTTPS stayed on and all three policies show as attached.
