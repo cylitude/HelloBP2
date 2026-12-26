@@ -74,6 +74,7 @@ Read or Grep when planning. Values copied by hand get mangled, and long ones
 | Page rules | `GET /zones/<id>/pagerules` | as returned — see the account-token note above |
 | Legacy firewall rules | `GET /zones/<id>/firewall/rules` | as returned. **Retired by Cloudflare in 2025** — an error saying the API is deprecated or no longer available is a note, not a failure |
 | IP access rules | `GET /zones/<id>/firewall/access_rules/rules` — paginate | mode, configuration.target, configuration.value, notes |
+| IP access rules — account | `GET /accounts/<account_id>/firewall/access_rules/rules` — paginate | the same; they apply to every zone in the account |
 | User-Agent blocking | `GET /zones/<id>/firewall/ua_rules` — paginate | mode, configuration.value, paused, description |
 | Zone Lockdown | `GET /zones/<id>/firewall/lockdowns` — paginate | urls, configurations, paused, description |
 | Rulesets | `GET /zones/<id>/rulesets` | entries with `kind == "zone"` only |
@@ -119,6 +120,15 @@ bpctl call cdn ListCdnDomains --all
 ```
 
 Keep each domain's name and `Cname` as `byteplus.cdn_domains`.
+
+And the account's feature flags, so the plan doesn't use a field the account
+can't have:
+
+```bash
+bpctl call cdn DescribeCdnWhitelist
+```
+
+Keep `Result.Whitelist` as `byteplus.feature_flags` (`{Name: Value}`).
 
 ### Settings the bulk list leaves out
 
@@ -202,7 +212,7 @@ what it needs:
 `waiting_rooms` · `bot_management` · `dnssec` · `cache_reserve` · `snippets` ·
 `logpush_jobs` · `page_shield` · `nel` · `spectrum_apps` · `zaraz_tools` ·
 `access_apps` · `leaked_credential_checks` · `origin_tls_client_auth` ·
-`security_txt` · `email_routing` · `byteplus` (`{"cdn_domains": [...]}`) ·
+`security_txt` · `email_routing` · `byteplus` (`{"cdn_domains": [...], "feature_flags": {...}}`) ·
 `errors` · `notes`
 
 ## Rules-only export

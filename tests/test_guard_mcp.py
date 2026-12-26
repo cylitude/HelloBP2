@@ -421,3 +421,17 @@ def test_list_all_stops_when_the_api_ignores_the_page_field(monkeypatch):
     assert seen[0]["PageNumber"] == 1 and "PageNum" not in seen[0]
     assert out["count"] == 2 and out["complete"] is False and "ignores" in out["warning"]
     assert len(seen) == 2  # stopped at the first repeat, not after 200 pages
+
+
+def test_output_never_shows_a_private_key():
+    # CertificateGetInstance returns the key it generated; bpctl output must not.
+    from bpctl import guard
+    pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----\n"
+    resp = {"Result": {"content": [{"ssl": {"certificate": {"private_key": pem, "csr": "keep-me", "encrypt_key": ""}}}],
+                       "log": ["note " + pem]}}
+    out = guard.strip_private_keys(resp)
+    raw = json.dumps(out)
+    assert "MIIEow" not in raw and "PRIVATE KEY-----" not in raw
+    assert out["Result"]["content"][0]["ssl"]["certificate"]["csr"] == "keep-me"
+    assert out["Result"]["content"][0]["ssl"]["certificate"]["encrypt_key"] == ""
+    assert resp["Result"]["content"][0]["ssl"]["certificate"]["private_key"] == pem  # input untouched

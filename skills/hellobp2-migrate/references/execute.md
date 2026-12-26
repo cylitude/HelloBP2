@@ -47,27 +47,43 @@ Record every response in `migration/<zone>/run.json`.
 Steps 6–8 are the **Approximate** items from the plan (mapping.md section 6).
 Show them as their own list — each with the Cloudflare rule, the Rules Engine
 rule and what differs — and get the user's approval for that list separately
-from steps 1–5. Build the `Rule` string as plain JSON — the shape is in the `hellobp2`
-skill's `rule-engine.md`; no package is needed.md`. `RuleTemplateIds` is in the SDK's
-`AddTemplateDomain` and `UpdateTemplateDomain` models; it hasn't been sent to a
-live account yet, so if BytePlus rejects it, report the error exactly and leave
-those items under Approximate, not created.
+from steps 1–5. Build the `Rule` string as plain JSON — the shape is in the
+`hellobp2` skill's `rule-engine.md`; no package is needed. Step 8 replaces the
+domain's whole binding, so re-send everything it already has (checked live).
 
 The encryption policy is **created** here but **bound** to domains in the
 certificate stage — BytePlus binds `CipherTemplateId` together with a `CertId`
 and `HTTPSSwitch: "on"`.
 
-**Locked templates are immutable.** Changing one later means
-`DuplicateTemplate`, edit, lock, re-attach. Get the payloads right before step 2
-and step 4.
+**Read every template back before locking it** (`DescribeServiceTemplate`,
+`DescribeCipherTemplate`, `DescribeRuleEngineTemplate`) and compare it with the
+payload: an accepted field can still be dropped. `LockTemplate` publishes a new
+template's first version.
 
-> **`LockTemplate` vs `ReleaseTemplate`.** Both actions exist. The official
-> Terraform provider publishes delivery and encryption policies with
-> `LockTemplate` and waits for status `locked` before binding domains; HelloBP v1
-> used `ReleaseTemplate` for delivery policies. Use `LockTemplate`. If
-> `AddTemplateDomain` then rejects the template as unpublished, call
-> `ReleaseTemplate` with the same `TemplateId` and retry — and record which one
-> the account needed.
+### Changing a policy that is already live
+
+Don't create a new policy and move domains. Edit the published one through a
+version (checked live on 22 policies):
+
+```
+CreateTemplateVersion   {TemplateId}                              → a "draft" version
+UpdateServiceTemplate   {TemplateId, TemplateVersion: "draft", <modules to change>}
+DescribeServiceTemplate {TemplateId, TemplateVersion: "draft"}    → compare with what you sent
+ReleaseTemplate         {TemplateId, TemplateVersion: "draft"}    → bound domains redeploy
+```
+
+- `UpdateServiceTemplate` **replaces each module you send** (`ResponseHeader`,
+  `Cache`, …) and leaves the others alone. Send the module's whole list: what is
+  there now plus your change.
+- Compare the draft's other modules with the running version too; nothing else
+  should have moved.
+- `LockTemplate` on a published policy is refused (`Template.Locked`).
+  `ReleaseTemplate` is the publish step.
+- Every bound domain redeploys, about a minute, and keeps its encryption
+  policy, certificate, HTTPS and Rules Engine bindings. Wait for `online` /
+  `FullDeployed`.
+- The previous version stays as `stop` (`DescribeTemplateReleaseVersions`);
+  `ReleaseTemplate` with its version number rolls back.
 
 ## Payloads
 
@@ -203,8 +219,10 @@ which is what a Cloudflare migration wants. BytePlus's own SDK examples send
 `DescribeCdnConfig` response is safe to send back. Any **non-empty** value
 switches to a fixed origin hostname.
 
-For a Cloudflare Worker origin, use `"Address": "127.0.0.1"` and tell the user
-that origin must be replaced before cutover.
+For a Workers or Pages placeholder (`cf_worker`), use what the user chose in
+the plan — the placeholder address carried 1:1, or the project's
+`workers.dev` / `pages.dev` address with `OriginHost` and `OriginSni` (mapping.md,
+section 1). Never invent an origin.
 
 ### 4. LockTemplate
 
@@ -273,7 +291,9 @@ bpctl call cdn DescribeCdnConfig -p Domain=example.com
 | Rules took effect | `DescribeCdnConfig` shows `IpAccessRule.Switch: true` with the expected `Ip` list — a rule you sent but don't see was ignored |
 | Encryption policy created and locked | steps 1–2 succeeded |
 | Every group created, locked and added | steps 3–5 succeeded for each domain |
-| Origin known | no group still on the `127.0.0.1` placeholder |
+| Policies as sent | every template read back matches its payload (ignore `BrowserCache` `Ttl: 0` under `origin_first`) |
+| Rules attached | `DescribeTemplateDomains` lists each domain's rule template with the service and encryption policies |
+| Origin known | every `cf_worker` group has the origin the user chose |
 
 The encryption-policy binding is checked in the certificate stage, where it
 happens.

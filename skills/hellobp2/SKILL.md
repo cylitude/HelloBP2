@@ -266,8 +266,11 @@ These are load-bearing. Read [references/gotchas.md](references/gotchas.md)
 before writing any config payload.
 
 - **CDN delivery config lives in *policies*, not on the domain.** Create a
-  service template → lock it → attach domains. A locked policy is immutable: to
-  change it, `DuplicateTemplate`, edit, lock, re-attach.
+  service template → lock it → attach domains. To change a locked policy,
+  create a draft version, update it, read it back and `ReleaseTemplate` it —
+  the domains stay attached (see gotchas).
+- **Some fields are switched on per account.** `DescribeCdnWhitelist` lists the
+  flags; a field the account lacks refuses the whole policy.
 - **List actions stop at 10 rows without saying so.** Use `--all`, or check
   `len(Data)` against `Result.Total`, before calling any list complete.
 - **Access rules need `Switch`, `RuleType` and a list.**
@@ -318,8 +321,12 @@ before writing any config payload.
 - **WAF rules only apply to CDN traffic once the domain is in WAF.**
   `CreateVolcWafServicesByBytePlusCDN {Domains: [...]}` does that; it is a write
   with billing impact.
-- **Conditional logic belongs in the Rules Engine**, not in flat policy fields.
-  See [references/rule-engine.md](references/rule-engine.md).
+- **Conditional logic: delivery policy first, Rules Engine when the policy
+  can't express it.** Cache, browser-cache, compression and conditional-origin
+  rules take path, directory and file-type conditions in the policy itself;
+  header, cookie, User-Agent, query and country conditions need the Rules
+  Engine. Never flatten a condition into an unconditional field. See
+  [references/rule-engine.md](references/rule-engine.md).
 
 ## References
 

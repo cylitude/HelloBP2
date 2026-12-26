@@ -118,6 +118,27 @@ def redact(value, *, action: str = ""):
     return walk(value)
 
 
+# Private keys come back in API *responses* (CertificateGetInstance returns the
+# key it generated). Output must never show one: an agent's stdout is its
+# transcript. Keys named like a private key, and any string holding a PEM
+# private-key block, are replaced wherever they appear.
+_PRIVATE_KEY_NAME = re.compile(r"(?i)^(private.?key|encrypt.?key|privkey)$")
+_PEM_PRIVATE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S)
+PRIVATE_KEY_MARKER = "[private key removed by bpctl]"
+
+
+def strip_private_keys(value):
+    """A deep copy of ``value`` with every private key removed. For output."""
+    if isinstance(value, dict):
+        return {k: (PRIVATE_KEY_MARKER if _PRIVATE_KEY_NAME.match(str(k)) and v else strip_private_keys(v))
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return [strip_private_keys(v) for v in value]
+    if isinstance(value, str) and "PRIVATE KEY" in value:
+        return _PEM_PRIVATE.sub(PRIVATE_KEY_MARKER, value)
+    return value
+
+
 def payload_digest(payload) -> str:
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()

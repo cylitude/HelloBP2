@@ -1,6 +1,13 @@
-# Stage 6 — WAF IP allow and block rules
+# Stage 6 — WAF rules
 
-Move Cloudflare IP rules to BytePlus. This stage also stands on its own.
+Move Cloudflare IP access rules, country and ASN rules, custom firewall rules,
+rate limits and challenges to BytePlus WAF. This stage also stands on its own.
+
+> **An Allow match ends every WAF check on BytePlus** — block rules, country
+> blocks, bot rules and rate limits are all skipped (BytePlus's "Priority of
+> global policies"). Cloudflare lets the more specific rule win instead: IP
+> beats IP range beats ASN beats country. Every Allow rule below must be checked
+> against the Block rules first (section 2, "Overlapping allow and block").
 
 ## 1. Check WAF exists on the account
 
@@ -49,7 +56,7 @@ API is unavailable means there are none to read there — note it and carry on.
 | target `ip`, `ip_range` or `ip6`, mode `whitelist` (Cloudflare's name for allow) | **Allow** |
 | mode `challenge`, `js_challenge`, `managed_challenge` | skip — no WAF ACL equivalent |
 | target `country`, mode `block` | not an IP list — CDN `AreaAccessRule` deny (mapping.md, country codes), or WAF `UpdateAreaBlockRule` when the domain is in WAF |
-| target `country`, mode `whitelist` | **never** an `AreaAccessRule` allow (that blocks every other country). WAF `CreateAclRule` with `AclType: "Allow"`, `IpAddType: 4`, `IpLocationCountry: ["SG"]` — a WAF Allow skips the other WAF checks, which is Cloudflare's meaning. Codes from `GetAreaBlockInfo` |
+| target `country`, mode `whitelist` | **never** an `AreaAccessRule` allow (that blocks every other country). WAF `CreateAclRule` with `AclType: "Allow"`, `IpAddType: 4`, `IpLocationCountry: ["SG"]`. Codes from `GetAreaBlockInfo`. **But** it also lets through every blocked IP or ASN located in that country, which Cloudflare didn't — see "Overlapping allow and block" |
 | target `asn` | not an IP list — a WAF custom rule (`AccurateGroup`, operator 28 = ASN) |
 
 **Firewall expressions** — migrate a rule only when it is a **pure IP match**:
@@ -66,8 +73,43 @@ API is unavailable means there are none to read there — note it and carry on.
 | `ip.src … or <another field>` | skip — each part needs its own rule; report it |
 
 Normalise every value to CIDR: a single IPv4 address becomes `/32`, a single
-IPv6 address `/128`. Drop duplicates. **An address that appears in both Block
-and Allow is a conflict** — list it and ask the user which wins.
+IPv6 address `/128`. Drop duplicates. **The same value in both Block and Allow
+is a conflict** — list it and ask the user which wins.
+
+### Overlapping allow and block
+
+Cloudflare resolves an overlap by specificity: a blocked `192.0.2.50` inside an
+allowed `192.0.2.0/24` stays blocked, and a blocked IP or ASN inside an allowed
+country stays blocked. BytePlus doesn't — the Allow ends all checks. So before
+creating any Allow rule:
+
+1. **IP and range allows:** remove every blocked address from the allowed
+   ranges. Python's `ipaddress` does it exactly:
+   `list(ip_network("192.0.2.0/24").address_exclude(ip_network("192.0.2.50/32")))`
+   gives the 8 ranges that cover the rest. Put those in the Allow group instead
+   of the original range, and say in the report that the range was split.
+2. **Country allows:** the allow must not apply to any IP, range or ASN that a
+   Cloudflare IP access rule blocks or challenges (they beat a country rule on
+   Cloudflare). Put those IPs and ranges in their own IP group (`AddIpGroup`),
+   then give the country Allow rule advanced conditions, AND'ed (checked live
+   2026-12-26: stored and read back exactly):
+
+   ```json
+   "Advanced": 1,
+   "AccurateGroup": {"Logic": 1, "AccurateRules": [
+     {"HttpObj": "request.header.clientip", "ObjType": 12, "Property": 0, "Opretar": 24, "ValueString": "<IpGroupId>"},
+     {"HttpObj": "request.header.clientip", "ObjType": 12, "Property": 0, "Opretar": 29, "ValueString": "64496"}]}
+   ```
+
+   `24` is "does not belong to IP group" (`ValueString` is the group id as a
+   string), `29` "does not belong to ASN" — one rule per ASN. Keep
+   `IpAddType: 4` and `IpLocationCountry`. If BytePlus won't store it, the
+   country allow is **Manual** — it would widen access — and the user decides.
+3. **ASN allows:** the same as countries, with `IpAddType: 3` and the ASN as an
+   advanced condition.
+
+A Block rule never needs carving: a block inside an allowed range is exactly
+what step 1 handles.
 
 Show the user the counts, the skipped rules with reasons, and the conflicts.
 Offer to write `migration/<zone>/block-ips.csv`, `allow-ips.csv` and
@@ -80,6 +122,13 @@ WAF ACL rules on the same `Url` and hosts: an `Allow` rule for the lockdown's
 IPs, then a `Block` rule for everyone else. Both need the domains in WAF. **Never
 build it from a CDN `allow` list** — that blocks every other visitor on every
 path of the domain.
+
+Because an Allow match ends every WAF check, the lockdown's IPs would also skip
+rate limits and bot rules on that URL, which Cloudflare didn't do. Closer:
+give the Allow a `PermitFeature` list that skips only the access rules, or use
+a single Block rule on the URL with an advanced condition "client IP not in the
+lockdown set" (`Opretar 15`). Neither is checked live yet: create one, read it
+back, and report the lockdown as Approximate until an edge test confirms it.
 
 ## 3. Pick a strategy
 
@@ -195,6 +244,129 @@ One rule per host × path; `Host` must already be in WAF. Checked live 2026-12-2
 
 Pause about 0.3 seconds between live calls.
 
+### Custom rules, countries, ASNs and challenges (checked live 2026-12-24)
+
+Cloudflare custom rules (`http_request_firewall_custom`) and IP access rules
+with a country, ASN or challenge action map to two WAF features.
+
+**Country and IP-list rules for many hosts → `CreateAclRule`.**
+
+| Cloudflare | `CreateAclRule` |
+|---|---|
+| block countries (`ip.src.country in {…}`) | `AclType: "Block"`, `IpAddType: 4`, `IpLocationCountry: ["KP","SY"]` |
+| allow a country (IP access rule `whitelist`, target `country`) | `AclType: "Allow"`, `IpAddType: 4`, `IpLocationCountry: ["SG"]` |
+| block an IP list (`$list`) | `AddIpGroup` with the list's items, then `IpAddType: 2` |
+| `skip` action for some phases on a path | `AclType: "Allow"` on that `Url`, with `PermitFeature` naming only what to skip. Map each skipped Cloudflare part to the BytePlus feature that now holds it: `phases: ["http_ratelimit"]` → `httpflood`; `http_request_firewall_custom` (or `ruleset: "current"`) → `user_ua_bot`. `products` such as `uaBlock`, `bic`, `securityLevel` and `hot` map to **nothing**: Cloudflare User-Agent blocking became a CDN `UaAccessRule`, which a WAF allow can't skip, and the rest have no BytePlus equivalent. Never add `user_ua_bot` for `uaBlock` — it would skip every custom bot rule (ASN blocks, challenges) for those clients |
+| the `skip` rule's IPs include one that a Cloudflare IP access rule blocks | leave that IP out: on Cloudflare the IP block runs first and the skip never applies to it |
+
+- **WAF country codes are 2-letter** (ISO 3166-1 alpha-2). The CDN's Rules
+  Engine `client_area` and a policy's `ConditionalOrigin` `client_ip belong`
+  take **3-letter** codes (`SGP`, `MYS`). Convert per destination.
+- An allow rule without `PermitFeature` lets the request skip **every** WAF
+  check. For a Cloudflare `skip` that names phases, list only those — never
+  widen it.
+- `Description` also refuses `/`. Write "the health path", not "/health".
+
+**Per-host conditions and challenges → `CreateCustomBotConfig`.** One rule per
+host and action. Conditions are OR'ed (`Logic: 2`) or AND'ed (`Logic: 1`):
+
+```json
+{"Host": "www.example.com", "BotType": "cf-js-www", "Action": "js", "Enable": 1,
+ "VerificationExemptionTime": 1800, "Description": "Cloudflare custom rule - managed challenge",
+ "Accurate": {"Logic": 2, "AccurateRules": [
+   {"HttpObj": "request.path", "ObjType": 3, "Opretar": 10, "Property": 0, "ValueString": ".env"},
+   {"HttpObj": "request.header.clientip", "ObjType": 12, "Opretar": 28, "Property": 0, "ValueString": "64496"},
+   {"HttpObj": "request.header.clientip", "ObjType": 12, "Opretar": 25, "Property": 0, "ValueString": "IR"}]}}
+```
+
+- `Action`: `block`, `observe`, `js`, `captcha`, `pow`, `permit`. Cloudflare
+  `block` → `block`; `js_challenge` and `managed_challenge` → `js`
+  (**Approximate**: Cloudflare picks the challenge type itself); `challenge` →
+  `captcha`; `log` → `observe`.
+- **`js` and `captcha` need `VerificationExemptionTime`** (30–3600 seconds,
+  how long a passed challenge lasts). Use the zone's `challenge_ttl`. The error
+  says **`ActionExemptionTime`**, but that name is refused too — the field is
+  `VerificationExemptionTime`. Leave it out for `block`.
+- **Condition fields — every row below was created and read back exactly as
+  sent (live, 2026-12-24 to 12-26).** Use these; do not mark a rule Manual
+  because a code "is unconfirmed" when it is in this table:
+
+  | Cloudflare field | `HttpObj` | `ObjType` | `Opretar` used |
+  |---|---|---|---|
+  | `http.request.uri.path` | `request.path` | 3 | 2 equals, 6 contains, 8 starts with, 10 ends with |
+  | `http.request.uri.query` | `request.queryargs` | 4 | 6 contains, 16 regex |
+  | `http.user_agent` | `request.header.ua` | 6 | 2 equals, 6 contains, 16 regex |
+  | `http.request.method` | `request.method` | 2 | 2 equals (`"POST"`) |
+  | `ip.src` (one address) | `request.header.clientip` | 12 | 2 equals |
+  | `ip.src.country` | `request.header.clientip` | 12 | 25 IP location (2-letter code) |
+  | `ip.src.asnum` | `request.header.clientip` | 12 | 28 in ASN (number as a string) |
+  | `http.request.headers["x-name"]` | `request.header.x-name` | 14 | 5 not equal — **access rules only**, see below |
+
+  `Property` is `0` throughout. **`ObjType 2` is the method, not the path** —
+  a path test written with `ObjType 2` matches nothing useful. An empty
+  User-Agent (`http.user_agent eq ""`) has no verified form: carry the other
+  branches and report that one as Manual.
+- No HTTP-version condition exists: a Cloudflare `http.request.version` test is
+  **manual**. Matching is on the raw value: Cloudflare's `url_decode` or
+  `lower` have no equivalent wrappers, but **operator 16 (regex) gets close**
+  (accepted and read back live, 2026-12-25). Write the regex with character
+  classes, not inline flags, so it works whatever the regex dialect:
+  `lower(ua) contains "curl"` → `Opretar: 16`, `"[cC][uU][rR][lL]"`;
+  `lower(url_decode(query)) contains "<script"` → `"(<|%3[cC])[sS][cC][rR][iI][pP][tT]"`.
+  In an "any of" rule (`Logic: 2`) **add** the regex beside the plain condition
+  rather than replacing it; in an "all of" rule (`Logic: 1`) replace the
+  contains test with the regex, which matches a superset. Either way the rule
+  can only get stricter. Report it as 1:1 for case and `%3c`; other encodings
+  (double encoding, `&lt;`) remain Approximate.
+- **A condition on a named request header** (`request.header.<name>`, `ObjType`
+  14), e.g. Cloudflare `not any(http.request.headers["x-key"][*] eq "…")`: put it
+  in a `CreateAclRule` with `Advanced: 1` and `"AccurateGroup": {"Logic": 1,
+  "AccurateRules": [...]}`, the path in `Url`, and `IpAddType: 3`,
+  `IpList: ["0.0.0.0/0", "::/0"]`. As a bot rule it is answered OK and never
+  stored. Whether a request without the header counts as "not equal" is
+  undocumented — say so in the report.
+- `cf.client.bot` (verified bots) has no equivalent: a rule that exempts them
+  becomes stricter (Approximate); a rule that *targets* them is manual.
+- **`ListCustomBotConfig` can answer `InternalError` for a host** while
+  others list fine, and keeps doing so on retry. The cause is one corrupted rule
+  on that host: list with `"PageSize": 1` page by page — only the page holding
+  that rule fails, and every other rule can be read and compared. An update to
+  the corrupted rule answers `ok` with no ID and changes nothing; the fix is
+  `DeleteCustomBotConfig {"BotID": <id>, "Host": "<host>"}` (destructive —
+  confirm first) and creating it again from the saved request body, then read
+  it back. The delete may answer `InternalError` and still succeed — list the
+  host to check. **The deleted rule's `BotType` stays reserved**: a create that
+  reuses it answers `ok` with no ID and creates nothing, so give the new rule a
+  new name (for example a `-v2` suffix).
+- **`ListCCRule` needs `Host`.** Read rate limits back one host at a time.
+
+### Writing bot rules safely (mandatory)
+
+BytePlus sometimes stores a bot rule with one condition swapped for one that
+was never sent, usually a User-Agent regex for a known bot library
+(`python-urllib3`, `raven-python`, …), or with junk that breaks listing. It
+happened on about 8% of rules **even when written one at a time, 2 s apart**
+(6 of 77 on 2026-12-26). The request bodies were valid; the fault is on
+BytePlus's side. A swapped condition can silently loosen a rule (a path or ASN
+test replaced by a UA test), so every rule must be checked. So:
+
+1. **Snapshot** every target host's rules (`ListCustomBotConfig`, `PageSize:
+   100`) before writing.
+2. **One write at a time, at least 2 s apart.** Never parallel, never a tight loop.
+3. **After each write, require an `Id` in `Result`** (`null` means nothing was
+   stored), then read that host back and compare the rule's `Logic`, `Action`
+   and every `(ObjType, Opretar, Property, ValueString)`. On a mismatch,
+   **correct it straight away**: `UpdateCustomBotConfig` with the exact body
+   you sent plus `"Id"`, wait 2 s, read it back again. Every such fault so far
+   was fixed by one update. If it still differs, stop and report it.
+4. **Test on one or two rules first** when a payload shape or operator is new.
+5. **After the batch, list every host again and diff against the snapshot**:
+   the rules you wrote must match what you sent and every other rule must be
+   unchanged. Only then call the batch done.
+
+Pacing does not prevent the fault; checking each rule and correcting it does.
+Report how many rules needed correcting.
+
 ## 5. CDN strategy — block lists only
 
 One `UpdateCdnConfig` per domain, with the **whole** block list in a single
@@ -214,11 +386,11 @@ bpctl call cdn UpdateCdnConfig --body '{
 - **Never `"RuleType": "allow"` from Cloudflare allow rules.** A Cloudflare allow
   rule skips other checks for those visitors; a CDN `allow` list blocks everyone
   else. Report allow entries as not applied and point to the WAF strategy.
-- **A domain on a delivery policy** (its `ServiceTemplateId` is set in
-  `ListCdnDomains`) takes its configuration from that policy, so
-  `UpdateCdnConfig` may be rejected. In that case the rule has to go into the
-  policy: `DuplicateTemplate`, add the `IpAccessRule` block, lock the copy, and
-  move the domain onto it with `UpdateTemplateDomain`.
+- **A domain on a delivery policy** takes its configuration from that policy,
+  so `UpdateCdnConfig` may be rejected. Put the rule in the policy instead,
+  through a new version: `CreateTemplateVersion` → `UpdateServiceTemplate` with
+  `TemplateVersion: "draft"` and the `IpAccessRule` block → read it back →
+  `ReleaseTemplate` (execute.md, "Changing a policy that is already live").
 - Above roughly 500 entries, warn that BytePlus may cap the list size and try
   one domain first.
 

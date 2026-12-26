@@ -31,9 +31,10 @@ CreateServiceTemplate → LockTemplate → AddTemplateDomain       (one Domain p
 CreateCipherTemplate  → LockTemplate → UpdateTemplateDomain    (Domains[], CertId, CipherTemplateId, HTTPSSwitch: on)
 ```
 
-`LockTemplate` is what the official Terraform provider uses to publish both kinds.
-`ReleaseTemplate` also exists (v1 used it); fall back to it only if binding a
-locked template is refused. There is no `AddCipherDomain` action.
+`LockTemplate` publishes a new template's first version (what the official
+Terraform provider does). `ReleaseTemplate` publishes later versions and rolls
+back — see "Changing a locked policy in place" below. There is no
+`AddCipherDomain` action.
 
 **List templates with `DescribeTemplates`**, filtered by `Type` (`service` or
 `cipher`). There is no `ListServiceTemplate` or `ListCipherTemplate` — both
@@ -42,9 +43,10 @@ with `Result.TotalCount`, and each carries `TemplateId`, `Title`, `Status`
 (`locked` once published) and the number of bound domains. `DescribeTemplateDomains`
 lists the domains on one template.
 
-**Locked policies are immutable.** To change one: `DuplicateTemplate`, edit the
-copy, lock it, re-attach the domains. There is no in-place edit — "change one
-cache TTL" is a four-call operation.
+**A locked policy changes through versions, not in place.** Create a draft
+version, update the draft, read it back, release it — "Changing a locked
+policy in place" below. `DuplicateTemplate` + re-attach also works but re-binds
+every domain, so prefer versions.
 
 **The encryption policy binds together with a certificate.** Official examples
 send `CipherTemplateId` alongside `CertId` and `HTTPSSwitch: "on"`. Add domains
@@ -223,8 +225,9 @@ to determine which one your account signs for, rather than assuming.
 | `Enable` | integer `1` | Go SDK model: `int32` |
 
 HelloBP v1 used `allow` / `deny` and `1` for both add types — all wrong.
-`Name`, `AclType`, `Enable`, `HostAddType`, `IpAddType` and `Url` are required;
-the official example uses `"Url": "/"`.
+`Name`, `AclType`, `Enable`, `HostAddType`, `IpAddType` and `Url` are required.
+The official example uses `"Url": "/"`, which matches **only the home page**;
+the whole site is `"/*"`.
 
 `AclType` can also be checked on any account, because `ListAclRule` validates
 it:
@@ -300,17 +303,23 @@ To match a folder and file types, use one cache rule for each.
   (`InvalidParameter.Compression.CompressionRules.ContentType`).
 - `ListCdnDomains` doesn't return the delivery policy. Use `DescribeTemplateDomains`
   → `Result.Domains[].Templates[].TemplateId`.
-- Adding a zone's hosts to a new account did not need domain
-  ownership verification here; `CheckCdnDomain` failing doesn't mean `AddTemplateDomain` will.
+- Adding a zone's hosts to a new account may not need domain ownership
+  verification (it didn't on a test account): `CheckCdnDomain` failing doesn't
+  mean `AddTemplateDomain` will. `CheckCdnDomain` takes one `Domain` string; a
+  `Domains` array is refused as `InvalidParameter.Domain`. If `AddTemplateDomain`
+  asks for verification, ask the user — it needs a DNS record.
 - Keep policy `Message` plain. `Migrated from Cloudflare — <zone> (<host>)` is accepted;
   a longer one with `|`, `:` and `/` was refused (`InvalidParameter.TemplateMessage`).
   Put caveats in the report, not the policy.
 
 ## Rules Engine and WAF rate-limit refusals (checked live 2026-12-24)
 
-- Rules Engine `regex_match` conditions are allowlisted
-  (`AccessControlDenied.RuleEngine.Regex`). For a "contains" test on a header,
-  UA or referer use `equal` with `*` wildcards: `["*session=*"]`.
+- Rules Engine `regex_match` conditions can be allowlisted
+  (`AccessControlDenied.RuleEngine.Regex`) — it is per account and BytePlus
+  can enable it on request. Until then, for a "contains" test on a header, UA
+  or referer use `equal` with `*` wildcards: `["*session=*"]`. Which features
+  an account has changes over time: test with an unattached template before
+  planning around a refusal you saw on another account or earlier.
 - `cache_time` with `cache_policy: "default"` needs `force_cache`; for "don't
   cache" use `cache_policy: "no_cache"` alone.
 - Attaching a rule (`UpdateTemplateDomain` + `RuleTemplateIds`) replaces the
@@ -328,3 +337,199 @@ the second). `force_cache` = cache for `Ttl` whatever the origin says;
 `default` = cache for `Ttl` unless the origin forbids it; `no_cache`.
 `BrowserCache` has only `cache` (send `max-age=Ttl`), `origin_first` (pass the
 origin's headers) and `no_cache`.
+With `origin_first` the `Ttl` is unused: BytePlus stores `0` once a domain is
+attached, whatever was sent. Don't report that as a readback difference.
+
+## More refusals and traps (checked live 2026-12-24)
+
+- **`CertificateGetInstance` returns the certificate's private key** (BytePlus
+  generated it). bpctl replaces every private key in its output with
+  `[private key removed by bpctl]`, in `--out` files and MCP replies too. Never
+  save the raw response another way.
+- **Response headers: `Action` is `set` or `delete` only.** `add` (a second
+  `Set-Cookie`, say) is refused (`…ResponseHeaderInstances.Action`). Report it
+  as manual; `set` would replace the origin's own header.
+- **Country codes differ by product.** CDN Rules Engine `client_area` and
+  `ConditionalOrigin` `client_ip belong` take 3-letter codes (`SGP`); WAF takes
+  2-letter codes (`SG`).
+- **zsh `$name:t`, `:h`, `:r`, `:e` are modifiers.** In a loop like
+  `for p in $HOST:tpl-…`, zsh reads `$HOST:t` as "tail of $HOST", which mangles
+  both the hostname and the ID. Always write `${HOST}:tpl-…`.
+- **A 63-character label is accepted** by `AddTemplateDomain` (76-character name).
+- A host two levels below a wildcard (`a.b.c.example.com` under
+  `*.example.com`) needs its own certificate: `lets_encrypt_standard_dv`, issued
+  in about 3 minutes, versus about 18 for a wildcard.
+
+## WAF custom bot rules: always read back (checked live 2026-12-24)
+
+- **A create can return `ok` with `"Result": null` and store nothing.** Only an
+  `Id` in `Result` means the rule exists. Seen twice with a custom-header
+  condition (`request.header.<name>`, `ObjType` 14) using "not equal". The same
+  condition **is** stored by `CreateAclRule` (`Advanced: 1`, `AccurateGroup`) —
+  use an access rule for it, with `IpAddType: 3` and `IpList: ["0.0.0.0/0", "::/0"]`
+  for all clients, since access rules have no "any IP" option.
+- A wrongly stored rule can be put right with `UpdateCustomBotConfig`: the
+  create body plus `Id`. Read it back afterwards.
+- Creating a bot rule whose `BotType` already exists on that host also answers
+  `ok` with `"Result": null` and changes nothing.
+- **A stored rule can differ from the one sent** — a condition replaced by one
+  that was never sent, or junk that breaks listing. Seen on about 8% of
+  rules, including ones written one at a time, 2 s apart. Fix with
+  `UpdateCustomBotConfig` (the sent body plus `Id`). Compare every condition after creating, per
+  host, and report any mismatch: it can silently loosen a rule. The safe-write
+  steps are in the migrate skill's waf.md.
+- `CreateVolcWafServicesByBytePlusCDN` answers `InternalError` while the domains
+  are still deploying a change. Wait for `FullDeployed`, then retry once.
+- `AccessOriginControl: true` on an `Access-Control-Allow-Origin` `set` echoes
+  the request's `Origin` when it matches `Value`; a pattern like
+  `*.example.com` is accepted.
+- `ConditionalOrigin` accepts `{"Object": "filetype", "Operator": "equal",
+  "Value": ["m3u8"]}` (extension without the dot).
+- **Wildcard CDN domains work end to end**: `AddTemplateDomain` with
+  `"*.sub.example.com"`, a `lets_encrypt_wildcard_dv` certificate for the same
+  name, WAF onboarding, rate limits and bot rules with that `Host`. Bot rule names
+  (`BotType`) were written with `wild` in place of `*`; a `*` there is untested.
+
+## Checked live 2026-12-25 (unattached probe policy)
+
+- **Allowlisted per account** (refused with `AccessControlDenied.<Field>` until
+  BytePlus enables them): `OriginRewrite`, `OriginCertCheck`, `RequestBlockRule`
+  (block or redirect by query string, IP or header), `CustomizeAccessRule`
+  (allow or deny on any header's value, with `AllowEmpty` for a missing header),
+  Rules Engine regex conditions. Ask the user to request them; don't retry.
+- **`CacheKey` component `Object` is `queryString`**, not the documented
+  `querystring` (refused). With `includePart` / `excludePart`, BytePlus sorts the
+  kept query parameters, so `excludePart` with an unused name gives
+  Cloudflare's "ignore query-string order" while keeping every parameter.
+- **Conditional `CompressionRules` need `CompressionFormat: "all"`** (`default`
+  is refused with a condition). Rules can be limited by `filetype`,
+  `directory` or `path`, and take `MinFileSizeKB` / `MaxFileSizeKB`; only one
+  rule may be unconditioned.
+- **`UaAccessRule.IgnoreCase: true`** makes User-Agent matching case-insensitive.
+- **`OriginResponseHeader` is a list** of `{OriginResponseHeaderAction: …}`.
+- **Header actions are `set` and `delete` only** — in the policy and in every
+  Rules Engine header action (`append` is in BytePlus's Rules Engine SDK but is
+  refused). Adding a second copy of a header needs an Edge Function.
+- **Header variables have no country.** Policy and Rules Engine header values
+  can use `${client_ip}`, `${uri}`, `${args}`, `${scheme}`, `${http_host}`… only.
+- **`OriginIPv6` works only from mainland-China nodes** (BytePlus's reference:
+  some overseas nodes can't fetch over IPv6). An IPv6-only origin served
+  outside the mainland is a risk to report, not a mapping.
+- **Edge Functions, Edge KV and Sparrow reads are GET**; bpctl sends them as
+  GET. Their runtime `Request` has method, URL, headers, body, host, path and
+  query — no country and no HTTP version.
+
+## Edge Functions (checked 2026-12-25)
+
+- **Forwarding rules may be refused for overseas domains, even in the console**
+  (checked 2026-12-25). Creating, uploading, publishing and associating a
+  function all succeed, and the console banner names only mainland-China and
+  global domains as unsupported. But turning on a forwarding rule for an
+  `outside_chinese_mainland` domain failed both ways: the API
+  (`UpdateTemplateDomain` + `SparrowSwitch` → `InvalidParameter.Sparrow.Switch.
+  ConflictWithServiceRegion`; without `SparrowSwitch` the rules are silently
+  dropped) and the console (`UpdateForwardRules`, then `GetForwardRulesTicket`
+  shows `ForwardStatus: 300`, "Overseas domain names do not support function
+  functions for the time being"). It is an account-side flag: `bpctl call cdn
+  DescribeCdnWhitelist` (read-only, undocumented console action) lists
+  `OverseaFunction` — `false` means overseas domains can't run functions
+  (`SparrowGlobal` is the flag for global domains). Check it before planning
+  any function; ask BytePlus support to enable it, and until then report every
+  function-only gap as **not possible**.
+- The console uses undocumented CDN actions for rules: `UpdateForwardRules`
+  (POST), `ListCDNDomainsForwardRules` and `GetForwardRulesTicket` (GET, by
+  `FunctionId`). A success response from `UpdateForwardRules` only means
+  "submitted"; the ticket holds the real result.
+- **Activate first, in the console** (it accepts a service agreement; post-paid,
+  2 M requests a month free). Before activation the reads work (`ListFunction`
+  answers an empty list) but `CreateFunction` answers `InternalServerError`
+  every time and creates nothing. Ask the user to activate; don't retry.
+- Flow: `CreateFunction {Name}` → `UpdateSourceCode {FunctionId, SourceCode:
+  <base64>}` → `FullPublish {FunctionId}` (1 call/s per function; check
+  `GetTicket`) → `FunctionBindDomains {FunctionId, Domains}` → per domain,
+  `UpdateTemplateDomain` with `SparrowSwitch: "on"` and `SparrowRules: [{Condition:
+  {Connective: "OR", ConditionRule: [{Type: "url", Object:
+  "path"|"directory"|"filetype", Operator: "match", Value: "…"}]},
+  SparrowAction: {Action: "bypass", IgnoreCase: true, SparrowID: <FunctionId>}}]`.
+  `bypass` is the only action and means "hand the request to the function".
+  `SparrowSwitch` allows one domain per call. Rules are first-match.
+- Runtime: `addEventListener("fetch", …)`. **Not calling `respondWith`** lets
+  the request continue to the CDN untouched — use it whenever the function has
+  nothing to do. To pass a modified request on, `fetch(url, {…, proxy: "cdn"})`;
+  without `proxy: "cdn"` the request goes out over DNS, which during a
+  migration still points at Cloudflare.
+- `event.info.geo` has `country`, `countryCode`, `province`, `city`, `isp`.
+  `countryCode` is `CN` for Hong Kong, Macao and Taiwan — use `province`.
+  No latitude, longitude, postcode or timezone.
+- Where functions run relative to WAF and CDN access rules is undocumented.
+  Until an edge test shows otherwise, route through a function only the
+  paths that need it, and prefer functions that answer directly or don't
+  call `respondWith`.
+
+## Changing a locked policy in place (checked live 2026-12-26)
+
+No need for a new policy and a re-bind. On a locked delivery policy:
+`CreateTemplateVersion {TemplateId}` (makes a draft) → `UpdateServiceTemplate
+{TemplateId, TemplateVersion: "draft", <only the modules you change>}` →
+`DescribeServiceTemplate {TemplateId, TemplateVersion: "draft"}` to compare →
+`ReleaseTemplate {TemplateId, TemplateVersion: "draft"}`. Every bound domain
+redeploys (about a minute) and keeps its encryption policy, certificate, HTTPS
+and Rules Engine bindings. `LockTemplate` on an already-locked policy is refused
+(`Template.Locked`); release is the publish step. The previous version stays as
+`stop`: `ReleaseTemplate` with its version number rolls back.
+UpdateServiceTemplate overwrites each module you send, so send the module's
+complete list (existing entries plus the new ones). Rules Engine templates
+work the same way with `UpdateRuleEngineTemplate` (rule-engine.md).
+
+## Feature flags: `DescribeCdnWhitelist` (checked live 2026-12-26)
+
+`bpctl call cdn DescribeCdnWhitelist` (read-only, undocumented, used by the
+console) returns `Result.Whitelist: [{Name, Value}]` — about 170 per-account
+switches. Read it before planning: a gated field the account lacks refuses the
+**whole** policy (`AccessControlDenied.<Field>`). Flags that matter for a
+migration:
+
+| Flag | Gates |
+|---|---|
+| `OriginPathRewrite` | the policy's `OriginRewrite` (most likely — it read `true` once `OriginRewrite` was enabled) |
+| `OriginCertCheck` | `OriginCertCheck` (Cloudflare strict SSL) |
+| `ConditionalOrigin`, `ConditionalOriginRegex` | `ConditionalOrigin`, and regex conditions in it |
+| `CacheKey`, `CacheKeyRegex` | `CacheKey`, and regex in it |
+| `OfflineCache` | `OfflineCache` (Always Online) |
+| `ServerSentEvent`, `Timeout`, `websocket` | those policy blocks |
+| `CustomizeAccessRule` | header-value allow/deny rules |
+| `RuleEngine`, `RuleEngineRegex` | the Rules Engine, and its regex conditions |
+| `VariableRequestHeader`, `VariableResponseHeader` | header values from variables (`${client_ip}`…) |
+| `OverseaFunction` / `SparrowGlobal` | Edge Function forwarding rules on outside-mainland / global domains |
+
+Not every gated field is listed (`RequestBlockRule` was refused without a flag
+of that name). A field whose flag is `true` can still be refused — test on an
+unattached template. Flags change when BytePlus support enables a feature, so
+read them again rather than reusing an old answer.
+
+## WAF rule order (documented)
+
+An **Allow** (allowlist) ACL match ends all WAF checks for that request: block
+ACLs, geo blocks, bot rules and rate limits are skipped. Cloudflare's IP access
+rules instead let a more specific rule win (a blocked single IP beats an allowed
+range or country). So never migrate an allow range or allow country as-is if a
+blocked IP falls inside it: split the range around the blocked IPs (Python
+`ipaddress` `address_exclude`), or add an advanced condition to the allow rule
+and read it back. A country allow that can't be narrowed would widen access:
+leave it Manual for the user to decide.
+
+## Tearing down
+
+Delete in dependency order, and recount after each stage:
+Edge Functions (`FunctionUnBindDomains` first, then `DeleteFunction`) → WAF bot rules
+(`DeleteCustomBotConfig {BotID, Host}`), rate limits (`DeleteCCRule {ID, Host}`) and access
+rules (`DeleteAclRule {AclType, ID}`) → IP groups (`DeleteIpGroup {IpGroupIds}`) → WAF
+protection (`DeleteVolcWafService {Host, AccessMode: 6}`) → CDN domains (`StopCdnDomain`,
+wait for `offline`, then `DeleteCdnDomain`) → templates (`DeleteTemplate`, only once
+unbound).
+
+Free certificates ordered through the Certificate Service (`cert-…` ids) **cannot be deleted
+by API**: `DeleteCdnCertificate` refuses them with `DeleteCert.CertId.NotMatchDomain`, and the
+service has no delete action. Once their domains are gone they no longer appear in
+`ListCdnCertInfo`, but they still exist. Tell the user to delete them in the console's
+Certificate Center if needed.

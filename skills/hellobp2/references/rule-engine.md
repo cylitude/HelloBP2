@@ -74,7 +74,9 @@ Combine with `Connective`: `and` / `or`.
 | `origin_http_timeout` | HTTP read timeout |
 | `download_speed_limit` | Throttle transfer rate |
 
-Header actions take `set`, `delete`, or `append`.
+Header actions take `set` or `delete`. `append` is in BytePlus's SDK but
+refused by the API (checked live) — adding a second copy of a header needs an
+Edge Function.
 
 ## Mapping from Cloudflare
 
@@ -86,17 +88,18 @@ Header actions take `set`, `delete`, or `append`.
 | `http.user_agent` | `http_ua` |
 | `http.referer` | `http_referer` |
 | `ip.src` | `client_ip` |
-| `ip.geoip.country` | `client_area` |
+| `ip.geoip.country` | `client_area` — **3-letter** codes (`SGP`), unlike WAF |
 | `http.request.headers[...]` | `request_header` |
-| `contains` | `match` |
-| `matches` (regex) | `regex_match` |
+| `contains` | for `http_ua`, `http_referer`, `http_origin`, `request_header`: `equal` with `*` wildcards (`["*bot*"]`); `match` is only valid for `client_ip`, `client_area`, `request_time` |
+| `matches` (regex) | `regex_match` — needs the account flag `RuleEngineRegex` |
 | `starts_with` / `ends_with` | `prefix_match` / `suffix_match` |
 | `in {...}` | `belong_to` |
 | Redirect Rules | `redirect_request` |
 | Transform Rules (headers) | `request_header` / `response_header` |
 | Cache Rules (TTL) | `cache_time` |
 | Cache Rules (cache key) | `cache_key` |
-| Origin Rules | `origin_host` |
+| Origin Rules — Host header | `origin_host` |
+| Origin Rules — port | not here: the delivery policy's `ConditionalOrigin` (migrate skill, mapping.md) |
 
 **No equivalent**, and must be reported rather than approximated: Cloudflare
 Workers and Snippets (port to Edge Functions by hand), rate limiting (use WAF
@@ -143,7 +146,7 @@ Action parameters (from BytePlus's own examples):
 | Action | Parameters |
 |---|---|
 | `redirect_request` | `source_path`, `target_path`, `status_code`, `protocol` (`http`/`https`/`follow_client`), `target_host`, `target_query_action` (`include_all`/`exclude_all`/`include_part`/`exclude_part`), `target_query_values` |
-| `request_header`, `response_header`, `origin_request_header`, `origin_response_header` | `action` (`set`/`delete`/`append`), `header_name`, `header_value` |
+| `request_header`, `response_header`, `origin_request_header`, `origin_response_header` | `action` (`set`/`delete`), `header_name`, `header_value` |
 | `cache_time` | `cache_policy` (`default`/`origin_first`/`no_cache`). `default` needs `ttl`, `ttl_unit` (`sec`/`min`/`hour`/`day`) **and `force_cache`** (refused without it); `origin_first` takes `replenish`; `no_cache` takes nothing else — use it for "don't cache", not `ttl: 0`. Optional `set_cookie_no_cache` |
 | `cache_key` | per dimension: `query_action` + `query_names`, `source_path` + `target_path`, `header_names`, `cookie_action` + `cookie_names`, each with `ignore_case` |
 | `compression` | `methods` (`gzip`, `brotli`), `format` (`default`/`customize`), `content_types`, `min_file_size` + `min_file_size_unit` |
@@ -166,10 +169,11 @@ bpctl call cdn CreateRuleEngineTemplate --body-file rule.json
 
 ### Checked live (2026-12-24)
 
-- **`regex_match` / `regex_not_match` conditions are allowlisted**:
+- **`regex_match` / `regex_not_match` conditions are allowlisted** (account
+  flag `RuleEngineRegex` in `DescribeCdnWhitelist`):
   `OperationDenied.AccessControlDenied.RuleEngine.Regex` ("whitelist/beta
-  feature") on an account without it. Don't reach for regex for a "contains"
-  test. For `http_ua`, `http_referer`, `http_origin` and `request_header`, use
+  feature") on an account without it. Even with it, prefer the wildcard form
+  below for a plain "contains" test. For `http_ua`, `http_referer`, `http_origin` and `request_header`, use
   **`equal` with `*` at the start and/or end** — `["*session=*"]` is
   "contains `session=`"; several values are OR'd. (`match` is not a valid
   operator for those objects; it is for `client_ip`, `client_area`,
@@ -185,6 +189,13 @@ bpctl call cdn CreateRuleEngineTemplate --body-file rule.json
   `target_query_action include_all` / `exclude_all`; the status code carries over.
 - A template not yet locked can be corrected with `UpdateRuleEngineTemplate`
   `{TemplateId, Title, Rule}`; read it back before `LockTemplate`.
+- **A locked, attached template changes through a version** (checked live
+  2026-12-26), like a delivery policy: `CreateTemplateVersion {TemplateId}` →
+  `UpdateRuleEngineTemplate {TemplateId, TemplateVersion: "draft", Title, Rule}`
+  → `DescribeRuleEngineTemplate {TemplateId, TemplateVersion: "draft"}` to
+  compare → `ReleaseTemplate {TemplateId, TemplateVersion: "draft"}`. The domain
+  keeps its binding and redeploys; no new template or re-attach. `Rule` is the
+  whole rule, so send every existing sub-rule plus the change.
 - **One rule template per domain, rules as sub-rules, at most 10.** A
   template's `Rule` is one first-level rule. To give a domain several rules,
   make the first-level rule `{"Object": "always"}` with no actions and put each

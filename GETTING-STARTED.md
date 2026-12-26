@@ -210,14 +210,14 @@ which needs `pycryptodome` and `pytz`. Those are deliberately *not* bpctl
 dependencies, so they go in a throwaway virtualenv:
 
 ```bash
-python3 -m venv /tmp/sdkvenv
-/tmp/sdkvenv/bin/pip install -q byteplus-sdk pycryptodome pytz pytest
+python3 -m venv .venv
+.venv/bin/pip install -q byteplus-sdk pycryptodome pytz pytest
 ```
 
 Run:
 
 ```bash
-/tmp/sdkvenv/bin/python -m pytest tests/ -v
+.venv/bin/python -m pytest tests/ -v
 ```
 
 **Expected: 77 passed.**

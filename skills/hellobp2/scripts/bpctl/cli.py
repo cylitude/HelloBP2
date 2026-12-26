@@ -54,7 +54,7 @@ SKILL_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
 def _emit(payload: dict, *, code: int = 0) -> int:
-    json.dump(payload, sys.stdout, indent=2, ensure_ascii=False)
+    json.dump(guard.strip_private_keys(payload), sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
     return code
 
@@ -82,7 +82,7 @@ def _save(raw: str, data, envelope: dict) -> int:
     except SystemExit as exc:
         return _fail(str(exc))
     target.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(data, indent=1, ensure_ascii=False) + "\n"
+    text = json.dumps(guard.strip_private_keys(data), indent=1, ensure_ascii=False) + "\n"
     target.write_text(text, encoding="utf-8")
     count = len(data) if isinstance(data, list) else None
     receipt = {k: envelope[k] for k in ("ok", "service", "action", "status", "dry_run", "complete", "pages")

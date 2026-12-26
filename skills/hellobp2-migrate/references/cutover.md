@@ -28,8 +28,8 @@ Also confirm, before offering to switch anything:
 
 - **A certificate covers the hostname** and is bound to it — see `ssl.md`.
   Cutting over without one breaks HTTPS for every visitor.
-- **No placeholder origins.** A Worker group still pointing at `127.0.0.1`
-  will serve errors.
+- **No placeholder origins.** A host whose origin is still a Workers or Pages
+  placeholder (`192.0.2.1`, `100::`) will serve errors.
 - **Authenticated Origin Pulls is off**, or the origin no longer requires
   Cloudflare's client certificate. Otherwise the origin refuses BytePlus and
   every request fails.

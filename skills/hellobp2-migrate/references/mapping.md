@@ -50,9 +50,24 @@ origin.
    - `template_title` = `policy-<first domain>` with every character outside
      `[A-Za-z0-9_-]` replaced by `-`
    - `instance_type` = `ip` for A/AAAA, `domain` for CNAME
-   - `cf_worker` = true for the Workers placeholders above. That group has
-     **no real origin**: use `127.0.0.1` as a placeholder and tell the user it
-     must be replaced.
+   - `cf_worker` = true for the Workers placeholders above. **Find out what is
+     really behind each one** (all reads):
+     `bpctl cf get /accounts/<account_id>/workers/domains` (Worker custom
+     domains), `/zones/<zone_id>/workers/routes` (Worker routes) and
+     `/accounts/<account_id>/pages/projects` (each project's `domains`).
+     - **Nothing attached:** the host serves only errors on Cloudflare. Ask the
+       user whether to skip it or carry the placeholder address 1:1 (BytePlus
+       accepts `192.0.2.1` and even `100::` as origins). Never invent an origin.
+     - **A Worker or Pages project:** the code can't move as configuration. Ask
+       the user. The 1:1 option is a CDN domain in front of the project's
+       `<script>.<subdomain>.workers.dev` / `<project>.pages.dev` address
+       (`/accounts/<id>/workers/subdomain` and `…/scripts/<name>/subdomain`
+       say whether workers.dev is on), with the policy's top-level
+       `"OriginHost"` and `"OriginSni": {"Switch": true, "SniDomain": …}` set to
+       that address — Cloudflare picks the project by Host and SNI, and the
+       custom-domain name would loop back through the zone. Not yet sent live.
+     - Email Routing to a Worker has no BytePlus equivalent; it is unaffected
+       while DNS stays on Cloudflare.
 5. A proxied **wildcard** (`*.example.com`) is a wildcard CDN domain. It needs
    a wildcard certificate in the certificate stage.
 
@@ -178,7 +193,7 @@ policy — never in the delivery policy. **Don't use `HttpForcedRedirect`** for
 | Cloudflare | BytePlus `CreateServiceTemplate` |
 |---|---|
 | record content | `Origin[0].OriginAction.OriginLines[0].Address`, `InstanceType`, `OriginType: "primary"`, `HttpPort: "80"`, `HttpsPort: "443"`, `Weight: "100"` |
-| `ssl` mode `full` / `strict` | `OriginProtocol: "https"`, otherwise `"http"`. **`strict`** (also from a configuration rule) adds `OriginCertCheck: {"Switch": true}` — **allowlisted**: refused with `AccessControlDenied.OriginCertCheck` unless BytePlus has enabled it. If refused, drop the field, retry, and report it as manual: the host will not verify its origin's certificate, which Cloudflare did |
+| `ssl` mode `full` / `strict` | `OriginProtocol: "https"`, otherwise `"http"`. **`strict`** (also from a configuration rule) adds `OriginCertCheck: {"Switch": true}` — **allowlisted**: refused with `AccessControlDenied.OriginCertCheck` unless BytePlus has enabled it. Once enabled it reads back as `{"Switch": true, "Type": "unilateral", …}`. If refused, drop the field, retry, and report it as manual: the host will not verify its origin's certificate, which Cloudflare did |
 | (always) | leave out `OriginHost` — the origin Host header is then the domain name |
 | `ipv6` | `IPv6: {"Switch": true/false}` — a boolean, not a string |
 | `websockets` | `Websocket: {"Switch": true, "Timeout": N}` — `Timeout` is required when on: `proxy_read_timeout` (default 100), at most 300 |
@@ -199,11 +214,14 @@ policy — never in the delivery policy. **Don't use `HttpForcedRedirect`** for
 | `set` with a `value` | `{"Action": "set", "Key": name, "ValueType": "constant", "Value": value}` |
 | `remove` | `{"Action": "delete", "Key": name}` |
 | `add` (append another copy, e.g. a second `Set-Cookie`) | **manual** — `set` would replace the origin's header |
-| `set` with an `expression` (a value from a field, e.g. `ip.geoip.country`) | **manual** — BytePlus system variables cover some fields (client IP, country); check each |
+| `set` with an `expression` (a value from a field) | the client IP, URI, query, scheme and host have BytePlus header variables (`${client_ip}`, `${uri}`, `${args}`, `${scheme}`, `${http_host}`) — **Approximate**, read it back. Anything else, including **country** (`ip.geoip.country`), has no variable: Edge Functions (end of this file) or **manual** |
 
 Collected into `ResponseHeader: [{"ResponseHeaderAction": {"ResponseHeaderInstances": […]}}]`
-and the equivalent `RequestHeader` shape. Only **zone-wide** and **hosts**
-rules are mapped (section 3); a conditional header rule is manual.
+and the equivalent `RequestHeader` shape. **Zone-wide** and **hosts** rules go
+on the policy; a header rule with a path, directory or file-type condition can
+go on the policy too (`Condition` on the header entry — in the SDK model, not
+yet sent live, so read it back); any other conditional
+header rule goes to the Rules Engine (**Approximate**, section 3).
 
 ### Redirects
 
@@ -224,10 +242,10 @@ no prefixes, no operators, no conditions. Split redirects by their source:
 | Source | Treatment |
 |---|---|
 | exact path — page rule `host/path` with no `*`; dynamic redirect whose scope is exact path, or hosts + exact path; bulk redirect with `include_subdomains` and `subpath_matching` both false | **auto** — a `RedirectionRewrite` rule on the policy of the source host (or every policy when zone-wide) |
-| contains `*`, e.g. `example.com/old/*` | **manual** — Rules Engine `redirect_request` |
-| dynamic target (`target_url.expression`) | **manual** — Rules Engine |
-| static target with a **conditional** scope (country, User-Agent, cookie, query string…) | **manual** — Rules Engine with the condition. As a plain `RedirectionRewrite` it would redirect everyone |
-| bulk redirect with `include_subdomains` or `subpath_matching` | **manual** — Rules Engine |
+| contains `*`, e.g. `example.com/old/*` | **Approximate** — Rules Engine `redirect_request` (its `source_path` is a regex) |
+| dynamic target (`target_url.expression`) | **Approximate** — Rules Engine, when the target follows from a regex capture; anything else (`lower()`, values from other fields) is Edge Functions or **manual** |
+| static target with a **conditional** scope (country, User-Agent, cookie, query string…) | **Approximate** — Rules Engine with the condition. As a plain `RedirectionRewrite` it would redirect everyone |
+| bulk redirect with `include_subdomains` or `subpath_matching` | **Approximate** — Rules Engine (rule-engine.md has the bulk-redirect mapping) |
 | page rule `forwarding_url` with a source host that isn't a CDN domain here | note — nothing to attach it to |
 
 For an auto redirect, split the target URL into protocol, host and path:
@@ -268,7 +286,6 @@ path. Collected into `OriginRewrite: {"Switch": true, "OriginRewriteRule": [{"Or
 | Cloudflare | BytePlus |
 |---|---|
 | only `origin.port`, scope **hosts** or zone-wide | **auto** — the group's `HttpsPort` (when `OriginProtocol` is `https`) or `HttpPort`, as a string |
-| `origin.port` with a conditional scope (path, file type, country…) | **manual** — Rules Engine |
 | `origin.port` with a path, file-type, query, header or country condition | **auto** — the host's policy `ConditionalOrigin` (below), not the Rules Engine |
 | `host_header`, `origin.host`, `sni`, DNS resolve override | **manual** — Rules Engine or a separate policy with `OriginHost` |
 
@@ -300,7 +317,8 @@ BytePlus's examples: `directory`, `filetype`, `query_name` (with `Name`),
 | scope **hosts + content type**, algorithms as above | a `CompressionRules` entry with `CompressionFormat: "customize"` and `CompressionTarget` the content types joined with `,` (e.g. `"image/svg+xml,font/ttf"`). **A policy takes only one such unconditioned rule** (checked live 2026-12-24), so it replaces the zone default rule: list the default types plus the extra ones in `CompressionTarget`. **Auto** when the algorithms match the zone default; **Approximate** when they differ (e.g. gzip-only for some types under zone-wide Brotli) — one rule can't give different types different algorithms |
 | `zstd` in the list | drop `zstd` and report it — BytePlus has no Zstandard |
 | `none` for content types **outside** BytePlus's default list, on hosts whose other rules don't name them | **auto** — nothing to configure: BytePlus doesn't compress those types. Say so in the report |
-| `none` for a type **in** the default list, or `none` on a path, or any other conditional scope | **manual** — BytePlus has no "don't compress" action; Rules Engine |
+| `none` on a path or file type | **Approximate** — a conditional `CompressionRules` entry first (`Condition` directory/path/filetype, `CompressionFormat: "all"`, `MinFileSizeKB: 4194304`) so nothing there is large enough to compress. Accepted live; confirm at the edge that the first matching rule wins |
+| `none` on any other conditional scope | **manual** — BytePlus has no "don't compress" action |
 
 BytePlus's default list (`CompressionFormat: "default"`): `text/html`,
 `text/xml`, `text/plain`, `text/css`, `application/javascript`,
@@ -320,6 +338,13 @@ BytePlus's default list (`CompressionFormat: "default"`): `text/html`,
 > accept it; on Cloudflare they were gzip only. This affects compression only,
 > not access." The alternative, gzip only for every type, loses Brotli for the
 > whole host — offer it only if the user asks.
+>
+> **Closer option (checked live 2026-12-25):** conditional rules are allowed
+> alongside the one unconditioned rule. Put a rule first with `Condition`
+> `filetype` (e.g. `"svg;ttf"`), `CompressionFormat: "all"`, `CompressionTarget:
+> "*"` and that rule's algorithms (gzip only), then the zone-default rule. This
+> matches by file extension rather than Content-Type — say so — and needs an
+> edge test to confirm the first matching rule wins.
 
 ### Cache rules
 
@@ -372,8 +397,11 @@ that the order should be checked in the console after the first run.
 
 | Also in the rule | Bucket |
 |---|---|
-| `cache_key` (query string order, include/exclude query, headers, cookies) | **manual** — `CacheKey` / console Cache Key |
-| `serve_stale`, `respect_strong_etags`, `origin_error_page_passthru`, `additional_cacheable_ports` | **manual** — console |
+| `cache_key` query string **sort** (ignore order) | `CacheKey` `[{Condition: directory /, CacheKeyAction: {CacheKeyComponents: [{Object: "queryString", Action: "excludePart", Subobject: "<unused-name>"}]}}]` — BytePlus sorts kept parameters (accepted live; confirm at the edge) |
+| `cache_key` query-string include / exclude | `CacheKey` `queryString` with `includePart` / `excludePart` and the names — **auto**, confirm at the edge |
+| `cache_key` headers, cookies, host or user features | `CacheKey` if the docs list that `Object`; otherwise **manual** |
+| `serve_stale`, `respect_strong_etags` | **not possible** — `OfflineCache` covers Always Online only |
+| `origin_error_page_passthru`, `additional_cacheable_ports` | **manual** — no policy field |
 | `cache_deception_armor` | **unsupported** — no equivalent |
 
 **Conditional scope** (cookie, header, query, method, anything else) — the
@@ -381,12 +409,12 @@ whole rule is **manual**: Rules Engine, condition recreated.
 
 ### Configuration rules
 
-`http_config_settings` — **manual**, every rule listed with each setting:
+`http_config_settings` — per setting; list every rule with each of its settings:
 
 | Setting | BytePlus |
 |---|---|
 | `ssl` | `OriginProtocol` on the matching policy |
-| `hotlink_protection` | Referer access rule |
+| `hotlink_protection` | **automatic, in the host's delivery policy:** `RefererAccessRule: {"Switch": true, "RuleType": "allow", "Referers": ["<zone>", "*.<zone>"], "AllowEmpty": true}` (Cloudflare lets requests with no Referer through). Approximate: Cloudflare checks image types only, BytePlus every file. Accepted live |
 | `security_level`, `bic` | WAF bot / CC protection |
 | `rocket_loader`, `email_obfuscation`, `automatic_https_rewrites`, `opportunistic_encryption`, `server_side_excludes`, `fonts`, `disable_zaraz`, `disable_rum`, `polish`, `mirage` | unsupported — no equivalent |
 
@@ -417,8 +445,10 @@ references from `inventory.account_lists` first.
 | `http.user_agent eq "x"` / `contains "x"` | User-Agent (`contains` → `*x*`) |
 | `http.referer eq "x"` / `contains "x"` | Referer (`contains` → `*x*`) |
 
-Actions: `block`, `challenge`, `js_challenge` and `managed_challenge` are
-**deny** (a challenge becomes a block — say so in the report); `allow` and
+Actions: `block` is **deny**. `challenge`, `js_challenge` and
+`managed_challenge` go to a **WAF bot rule** (`js` / `captcha`, waf.md) when the
+domains go into WAF — the default run does. Only without WAF do they become a
+CDN **deny** (stricter: a challenge becomes a block — say so). `allow` and
 **`skip`** (Cloudflare's replacement for allow) are **allow**; `log` is a note.
 
 | Bucket | BytePlus |
@@ -462,7 +492,9 @@ the fields it uses:
 
 | Cloudflare field | BytePlus target |
 |---|---|
-| `http.request.method`, `http.request.uri.path` / `.query` / `.extension`, `http.request.headers[…]`, `http.cookie`, `ip.src.asnum`, `http.request.version`, an empty User-Agent | WAF custom rule (`AccurateGroup` conditions) |
+| `http.request.method`, `http.request.uri.path` / `.query` / `.extension`, `http.cookie`, `ip.src.asnum`, an empty User-Agent | WAF per-host bot rule (`CreateCustomBotConfig`, `Accurate` conditions) — waf.md |
+| `http.request.headers["name"]` | WAF access rule with advanced conditions (`CreateAclRule`, `Advanced: 1`) — the bot-rule API drops named-header conditions (waf.md) |
+| `http.request.version` | **manual** — no WAF condition for the HTTP version |
 | `ip.geoip.continent` | WAF `UpdateAreaBlockRule` with the continent's countries |
 | `cf.tls_version` | encryption policy `TlsVersion` (raise the minimum) |
 | `cf.waf.score*`, managed-rule exceptions | WAF vulnerability protection |
@@ -499,11 +531,9 @@ enough that automating them breaks. Put each one the zone uses into
 
 | Cloudflare setting | BytePlus console path | Instruction |
 |---|---|---|
-| `hotlink_protection` | CDN Features → Access Control → Referer Restrictions | allow `*.<zone>`, AllowEmpty off |
-| `true_client_ip_header` | CDN Features → Origin Fetch → Origin Request Headers | set `True-Client-IP` from the client-IP system variable |
-| `ip_geolocation` | CDN Features → Origin Fetch → Origin Request Headers | set `CF-IPCountry` from the client-country system variable, if the origin reads it |
+| `true_client_ip_header` | CDN Features → Origin Fetch → Origin Request Headers | set `True-Client-IP` from the client-IP variable. Through the API this is a `RequestHeader` `set` with `${client_ip}` (gotchas) — not yet sent live, so read it back |
+| `ip_geolocation` | — | **not possible** as configuration: BytePlus has no country header variable. Edge Functions (end of this file) can send `CF-IPCountry` where the account allows them |
 | `origin_max_http_version` | CDN Features → Origin Fetch | match the origin HTTP version if offered |
-| `sort_query_string_for_cache` | CDN Features → Caching → Cache Key | include all query parameters |
 
 Cloudflare retired Auto Minify in 2024 — there's nothing to carry.
 
@@ -515,9 +545,14 @@ feature is the one failure this skill must never have.**
 **Auto** — the execute stage configures it exactly:
 delivery policies (one per group of identically configured hosts) · the encryption policy · zone-wide and
 host-scoped header transforms · exact-path redirects (dynamic redirects, page
-rules, bulk redirects) · static exact-path rewrites · host-scoped origin ports ·
-host-scoped compression · IP, User-Agent and Referer **block** rules ·
-User-Agent blocking rules
+rules, bulk redirects) · static exact-path and regex (`wildcard_replace`) rewrites ·
+origin ports, including conditional ones (`ConditionalOrigin`) · compression,
+including conditional rules · cache rules on host, folder, file type or exact path ·
+zone-wide cache level and edge TTL · Always Online (`OfflineCache`) · cache-key
+query-string sorting and include/exclude · origin timeout, WebSocket and
+server-sent events · strict SSL (`OriginCertCheck`, when the account has it) ·
+IP, User-Agent, Referer and country **block** rules · User-Agent blocking rules ·
+WAF IP lists, country and ASN blocks, rate limits and custom rules (stage 6)
 
 **Already on BytePlus** — records and hostnames from section 1 that need
 nothing. List them so the user sees they were considered.
@@ -532,10 +567,14 @@ line. Mark them 🟡.
 | conditional redirects and headers; wildcard and query redirects | Rules Engine, with the condition. **Not** origin-path rewrites, origin-port changes or compression off: the Rules Engine has no action for them (rule-engine.md) |
 | `add` header operations, headers set from a field | Rules Engine / system variables |
 | cache rules with a conditional scope | Rules Engine `cache_time` |
-| compression `none` on a path or on a default-list type | Rules Engine |
+| compression `none` on a path or file type | a conditional `CompressionRules` entry that never compresses (section 4) |
 | a content-type compression rule whose algorithms differ from the zone default | one merged `customize` rule with the zone default algorithms — see the caveat under compression |
 | bulk redirects with subdomain or subpath matching | Rules Engine `redirect_request` |
-| challenge, JS challenge and managed challenge actions | deny — a challenge becomes a block; say so |
+| challenge, JS challenge and managed challenge actions | WAF bot rule `captcha` / `js` (managed challenge → `js`: Cloudflare picks the challenge itself); without WAF, a CDN deny — stricter, say so |
+| `lower()` / `url_decode()` around a WAF condition | WAF regex condition with character classes (waf.md) — exact for case and `%3c`, Approximate for other encodings |
+| managed security headers (`add_security_headers`) | `set` on every host's `ResponseHeader` — BytePlus sets them always, Cloudflare only when the origin hasn't |
+| `browser_cache_ttl` | `BrowserCache` `origin_first` — section 4, zone-wide cache settings |
+| hotlink protection | `RefererAccessRule` allow-list — every file, not only images |
 | rate limiting (`http_ratelimit`) | WAF CC rule (`CreateCCRule`) — note what doesn't carry: response-code counting, verified-bot exclusions, challenge actions |
 | custom rules on other fields that the WAF can express | WAF custom rule — the field table in section 4 |
 
@@ -548,6 +587,10 @@ harm:
   with a BytePlus allow list (section 4).
 - **Never drop the condition.** If the Rules Engine can't express part of it,
   the item is **Manual**.
+- **Check WAF allow rules against block rules.** On BytePlus a WAF Allow match
+  ends every WAF check, so an allowed range or country that contains a blocked
+  IP or ASN lets it through — carve it out (waf.md). If it can't be carved out,
+  the allow item is **Manual**.
 - **Approximations wait for their own approval.** The execute stage lists them
   separately from the Auto payloads; the user approves each one, or all of
   them as one reviewed list. An approval for the Auto payloads doesn't cover
@@ -559,20 +602,21 @@ harm:
 | Feature | What to do |
 |---|---|
 | allow and skip rules | WAF stage for IP allow-lists |
-| geo rules that aren't a plain country deny (country allow, challenge-only, combined with other fields), or a country deny the customer wants in WAF | WAF `UpdateAreaBlockRule {Host, Action: "block", Location: [...]}`. A plain country deny is **auto** — CDN `AreaAccessRule` (section 4). Codes come from `GetAreaBlockInfo` → `OverSeaAreaInfoList[].AreaCode` (ISO-style, e.g. `"ES"`): check every Cloudflare country code is listed there and report any that are not. Needs the domain in WAF first (`CreateVolcWafServicesByBytePlusCDN`) |
+| geo rules that aren't a plain country deny (country allow, challenge-only, combined with other fields), or a country deny the customer wants in WAF | WAF `CreateAclRule` with `IpAddType: 4` and `IpLocationCountry` (waf.md — a country **allow** must not cover blocked IPs), or `UpdateAreaBlockRule {Host, Action: "block", Location: [...]}`. A plain country deny is **auto** — CDN `AreaAccessRule` (section 4). Codes come from `GetAreaBlockInfo` → `OverSeaAreaInfoList[].AreaCode` (ISO-style, e.g. `"ES"`): check every Cloudflare country code is listed there and report any that are not. Needs the domain in WAF first (`CreateVolcWafServicesByBytePlusCDN`) |
 | challenge rules (IP access rules, User-Agent rules) | WAF bot / ACL rules — no CDN equivalent |
 | console settings | `plan.manual_console_config` |
 | rules the Rules Engine or WAF can't express, and approximations the user declined | per feature — say why |
 | Zone Lockdown | WAF Allow + Block ACLs on the URL |
-| the cache-key / serve-stale parts of any cache rule | console Cache Key / caching |
+| the cache-key parts of a cache rule | `CacheKey` in the delivery policy (query-string sort, include/exclude) — see section 4; only what `CacheKey` can't express is manual |
+| serve-stale parts of a cache rule (`serve_stale`, `disable_stale_while_updating`), `respect_strong_etags` | no equivalent — **not possible**; `OfflineCache` covers Always Online only |
 | configuration rules | per setting — section 4 |
 | page rules other than `forwarding_url` | each action: cache settings → console caching; `ssl` → `OriginProtocol`; the rest per the settings tables |
-| managed transforms (`managed_headers`) | request/response headers or system variables |
+| managed transforms (`managed_headers`) | `add_security_headers` → set `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: same-origin`, `X-XSS-Protection: 1; mode=block` and delete `X-Powered-By` in every host's `ResponseHeader` (**approximate**: BytePlus sets them always, Cloudflare only when the origin hasn't; a host's own header rule wins). Visitor location headers and `remove_visitor_ip_headers`: **not possible** without Edge Functions / at all |
 | Bot Fight Mode, Super Bot Fight Mode, AI-crawler blocking, `security_level`, `browser_check` | WAF bot protection — no 1:1 |
 | WAF on the CDN domain | `CreateVolcWafServicesByBytePlusCDN {Domains: [...]}` puts existing CDN domains behind BytePlus WAF. Every WAF rule above needs this first; it is a write with billing impact — confirm with the user |
 | managed WAF rulesets | degrades to BytePlus vulnerability protection + system bots; per-rule overrides and exceptions don't carry |
 | load balancers | **BytePlus GTM** (`gtm` service): pools → `CreatePool`, steering → `CreateRule` / `UpdatePolicy`, monitors → `UpdateProbe`. GTM is a separate product: a 403 `AccessDenied` on `ListGtms` means the key has no GTM grant or GTM is not activated — say so and stop. Without GTM, only CDN origin weights carry |
-| Workers routes | Edge Functions. Deployment is API-driven (`CreateFunction` → `UpdateSourceCode` → `FunctionBindDomains` → `SnapshotPublish`/`FullPublish`, env vars via `AddEnv`, KV via `CreateKvNamespace`); porting the code itself is manual — the runtime APIs differ |
+| Workers routes | Edge Functions — see the end of this file: the account's `OverseaFunction` / `SparrowGlobal` flag decides whether they can run at all. Deployment is API-driven; porting the code is manual — the runtime APIs differ |
 | custom error rules | Custom Error Pages — Cloudflare doesn't export the HTML |
 | Logpush jobs | CDN real-time log delivery; fields differ |
 | healthchecks | GTM health-check probes (`GetProbe` / `UpdateProbe`) — for GTM-managed records only. CDN origins have no active health checks |
@@ -643,3 +687,31 @@ Put these at the top of the report when they apply:
 
 Store the finished payloads in the plan, so the execute stage sends exactly
 what the user reviewed.
+
+## 7. Edge Functions — what configuration can't express
+
+**Check the account flag first.** A function only receives traffic through a
+forwarding rule, and BytePlus refuses forwarding rules unless the account has
+`OverseaFunction: true` (domains outside the mainland) or `SparrowGlobal: true`
+(global domains) in `DescribeCdnWhitelist` — in the API and in the console
+alike, even after Edge Functions is activated and functions are published. If
+the flag is `false`, every row below is **not possible** until BytePlus support
+enables it: say so in the plan rather than building functions that can't run.
+With the flag on, try one path-scoped rule on one domain first and read
+`GetForwardRulesTicket` (gotchas, Edge Functions).
+
+Use a function (one per distinct behaviour set, bound only to the hosts that
+need it) for:
+
+| Cloudflare | Function |
+|---|---|
+| Response header `add` (a second `Set-Cookie`, `Vary` append) | `fetch(…, {proxy: "cdn"})`, then `headers.append` |
+| Header value copied from a request header (CORS `Origin` echo) | read the request header, set it on the response |
+| `lower()` / other transforms in a redirect target | compute it; `Response.redirect(url, status)` |
+| `ip.geoip.country` in a header or query (`X-…-Country`, `CF-IPCountry`, visitor location headers) | `event.info.geo` (map HK/MO/TW from `province`); city and region too; lat/long, postcode, timezone have no source — Approximate |
+| security.txt (zone setting) | answer `/.well-known/security.txt` directly; forwarding rule on that path only |
+
+Managed robots.txt: check what Cloudflare actually serves at `/robots.txt`
+before building anything — it may serve nothing extra. `remove_visitor_ip_headers`
+can't be reproduced: BytePlus adds `X-Real-IP` / `X-Forwarded-For` to origin
+requests after any function runs.

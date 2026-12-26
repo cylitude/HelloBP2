@@ -67,7 +67,14 @@ explicitly asks for that.
    rather than there. If the user prefers separate tokens, save them under two
    names and say which stage uses which.
 2. `bpctl probe --save` once per BytePlus account.
-3. Create `migration/<zone>/` (with no filesystem, keep these as clearly
+3. **Read the account's feature flags:** `bpctl call cdn DescribeCdnWhitelist`
+   (read-only). Several policy fields, Rules Engine regex and Edge Functions
+   are switched on per account; a field the account lacks refuses the **whole**
+   policy. Save the flags in `inventory.json` (`byteplus.feature_flags`) and plan
+   around every `false` one — the field-to-flag table is in the `hellobp2`
+   skill's gotchas ("Feature flags"). Tell the user which flags to ask BytePlus
+   for; until then those items are Manual.
+4. Create `migration/<zone>/` (with no filesystem, keep these as clearly
    labelled blocks in the conversation instead). Every stage writes its result there —
    `inventory.json`, `plan.json`, `run.json`, `certs.json` — so each step can
    be reviewed, and a stopped migration can be resumed.
@@ -85,7 +92,7 @@ repeating it live.
 | 3 | Execute, then validate | BytePlus CDN — creates policies and domains | [execute.md](references/execute.md) |
 | 4 | Certificates | Certificate Service, CDN, Cloudflare or BytePlus DNS | [ssl.md](references/ssl.md) |
 | 5 | DNS cutover — **only when the user asks**; out of scope by default | Cloudflare DNS — moves real traffic | [cutover.md](references/cutover.md) |
-| 6 | WAF IP rules | Cloudflare firewall, BytePlus WAF or CDN | [waf.md](references/waf.md) |
+| 6 | WAF rules — IP lists, countries, custom rules, rate limits, challenges | Cloudflare firewall, BytePlus WAF or CDN | [waf.md](references/waf.md) |
 
 The default run is stages 1–4 and 6. **A host isn't migrated without its
 certificate:** a BytePlus domain with HTTPS off doesn't match a Cloudflare host
@@ -108,7 +115,8 @@ Every feature the zone uses goes in exactly one bucket, and you report all four:
 - **Manual** — has a BytePlus equivalent, but needs a person or another stage.
 - **Unsupported** — Cloudflare-only: Waiting Rooms, Spectrum, Zaraz, Page Shield,
   Cache Reserve, Network Error Logging, Access / Zero Trust, Custom Hostnames,
-  DDoS L7 overrides, Snippets, leaked-credential checks, security.txt, and DNS
+  DDoS L7 overrides, Snippets, leaked-credential checks, security.txt (an Edge
+  Function can serve it where the account allows functions), and DNS
   record types BytePlus cannot host.
 
 Also list what was **already on BytePlus** and every section that could **not
@@ -133,7 +141,7 @@ them where they apply.
 | **Each domain gets exactly its own Cloudflare config.** Hosts share a delivery policy only when their effective config is identical; any difference → a new policy for that host (no limit on policies) | a policy applies to every domain attached to it, so sharing one adds or drops rules on the others |
 | **Delivery policy first; Rules Engine only when no policy field (or separate policy) can express the rule** | the policy is what the user sees and edits in the console, and needs no allowlisted features |
 | Only `proxied: true` records become CDN domains; skip records already pointing at BytePlus | DNS-only records were never on Cloudflare's CDN; re-adding a BytePlus hostname loops it into itself |
-| Never drop a rule's condition — anything beyond host or exact path goes to the Rules Engine or Manual | a "mobile only" redirect becomes a redirect for everyone |
+| Never drop a rule's condition — a condition the policy can't take (it takes host, exact path, directory and file type for most blocks) goes to the Rules Engine or Manual | a "mobile only" redirect becomes a redirect for everyone |
 | `TlsVersion` starts at Cloudflare's `min_tls_version` | a wider list is a security downgrade |
 | Request-header rules live in `http_request_late_transform` | reading only `http_request_transform` loses them |
 | A section that failed to read is **not read**, never "none" — Page Rules need a user-owned token | an account-owned token gets `1011` and the page rules vanish from the report |
@@ -145,7 +153,11 @@ them where they apply.
 | Redirects use `RedirectionRewrite` with exact paths; wildcards go to the Rules Engine | there is no `UrlRedirect` field |
 | `AddTemplateDomain` — one `Domain` per call; `UpdateTemplateDomain` — a `Domains` array | the two actions differ |
 | Bind the encryption policy with the certificate (`UpdateTemplateDomain`, HTTPS on) | BytePlus binds `CipherTemplateId` together with `CertId` |
-| Publish templates with `LockTemplate` | what BytePlus's official Terraform provider does; locked templates are immutable |
+| Publish a **new** policy with `LockTemplate`; change a **published** one with a version: `CreateTemplateVersion` → `UpdateServiceTemplate` on `"draft"` → read the draft back → `ReleaseTemplate` | no new policy and no re-bind needed; every bound domain keeps its certificate, HTTPS and rules, and the old version stays for rollback |
+| Check the account's feature flags before planning (`DescribeCdnWhitelist`) | a gated field refuses the whole policy; `OverseaFunction: false` means no Edge Functions on overseas domains, whatever the console banner says |
+| A WAF **Allow** rule ends every WAF check — carve blocked IPs out of an allowed range, and never let a country allow cover a blocked IP or ASN | Cloudflare lets the more specific rule win (IP over range over ASN over country); on BytePlus the allow wins outright |
+| WAF bot rules: one write at a time, require an `Id`, read every condition back | BytePlus has stored rules with conditions that were never sent, and answered `ok` while storing nothing |
+| Read every created object back and compare it with the payload before locking or moving on | an accepted field can be dropped or changed silently |
 | Read ruleset phases at `…/phases/<phase>/entrypoint` | without `/entrypoint` every phase looks empty |
 | WAF `ListDomain` needs `Page`, `PageSize` and `Region` | without them an empty result means nothing |
 | WAF `AclType` is `Block` / `Allow`; `HostAddType: 3`; `IpAddType: 2` or `3` | lowercase and v1's `1` values are wrong |

@@ -12,7 +12,7 @@ pulls in pycryptodome and pytz, which bpctl deliberately does not depend on.
 When it is absent the parity tests skip and the self-consistency tests below
 still run.
 
-    /tmp/sdkvenv/bin/python -m pytest tests/ -v
+    .venv/bin/python -m pytest tests/ -v
     python3 -m pytest tests/ -v          # parity tests skip, rest run
 """
 
@@ -302,6 +302,14 @@ def test_dns_reads_are_get_and_writes_are_post():
     assert method_for(dns, "QueryRecord") == "GET"
     assert method_for(dns, "CreateRecord") == "POST"
     assert method_for(dns, "UpdateRecord") == "POST"
+
+
+def test_cdn_edge_function_reads_are_get_and_the_rest_post():
+    cdn = SERVICES["cdn"]
+    for action in ("ListFunction", "GetFunction", "ListKvNamespace", "ListSparrow"):
+        assert method_for(cdn, action) == "GET"
+    for action in ("CreateFunction", "UpdateSourceCode", "ListCdnDomains", "DescribeCdnConfig"):
+        assert method_for(cdn, action) == "POST"
 
 
 def test_certificate_get_actions_match_the_documented_two():

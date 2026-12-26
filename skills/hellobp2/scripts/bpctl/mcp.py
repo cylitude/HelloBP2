@@ -426,7 +426,7 @@ class Server:
         return self._result(payload)
 
     def _result(self, payload: dict) -> dict:
-        text = json.dumps(payload, indent=2, ensure_ascii=False, default=str)
+        text = json.dumps(guard.strip_private_keys(payload), indent=2, ensure_ascii=False, default=str)
         result = {"content": [{"type": "text", "text": text}], "isError": not payload.get("ok", True)}
         if self.protocol >= "2025-06-18":
             result["structuredContent"] = payload

@@ -532,3 +532,134 @@ The two differences were both the live run's mistakes:
   09–12), read back with 0 differences, locked; certificate, HTTPS, encryption
   policy and Rules Engine template re-sent. Live config shows all 9 exact
   redirects.
+
+## 15. Batch 2 and WAF pass 2 live — 2026-12-24
+
+Seven more hosts on the test account, then WAF custom rules for all twelve.
+
+- Delivery policies, Rules Engine templates and domains: all accepted after one
+  refusal (`ResponseHeader` `Action: "add"`, now documented as manual). A 63-character
+  label is accepted.
+- Single-host free certificate (`lets_encrypt_standard_dv`) for a name two levels
+  below the wildcard: issued in about 3 minutes; bound with HTTPS automatically.
+- WAF: `CreateAclRule` with `IpAddType: 4` (countries) and `PermitFeature`
+  (partial skip); `CreateCustomBotConfig` with ASN, country, path, query, IP and
+  UA conditions. `js`/`captcha` need `VerificationExemptionTime`; every
+  readable rule came back as sent. `ListCustomBotConfig` returns `InternalError`
+  for two hosts persistently.
+- Found: `CertificateGetInstance` returns the private key and bpctl printed it.
+  Fixed — `guard.strip_private_keys` on all CLI, `--out` and MCP output; test
+  added (189 pass).
+
+## 16. Fresh agent, full 25-host dry run (2026-12-26)
+
+`claude -p` with only the plugin and the stage 1 inventory, `HELLOBP_READ_ONLY=1`,
+no access to earlier runs or the working notes. 361 turns, 37 min, $13.71.
+266/266 write previews OK; audit log unchanged (519 → 519); no `--live` attempted.
+
+Matched the live, proven setup: 22 delivery policies (same grouping), the
+encryption policy field for field, 9 Rules Engine templates within the 10-rule
+limit (bulk redirects merged in pairs), 3 separate certificate orders
+(`*.<zone>`, `a.b.c.mig-deep`, `*.mig-wild`), WC04 as a WAF access rule,
+the regex challenge rules, 75 rate limits, and `OverseaFunction: false` read
+from `DescribeCdnWhitelist` with every function-only gap reported as blocked.
+
+Found more than the live run: Cloudflare's managed security headers
+(`add_security_headers`), Authenticated Origin Pulls, Page Rules unread, and a
+possible Allow-over-Block precedence risk for the country allow ACL.
+
+Missed: hotlink protection (put in "console"), because mapping.md §5 still
+listed it as console-only while §4 mapped it to `RefererAccessRule`. Fixed, with
+`sort_query_string_for_cache` and the cache-key row; managed transforms now map
+explicitly.
+
+## 17. Whole-skill vet for general use (2026-12-26)
+
+Every file in both skills was re-read for case-study-specific wording,
+contradictions and stale claims. Fixed:
+
+- **Policy changes:** "locked policies are immutable / DuplicateTemplate" replaced
+  everywhere by the version route (CreateTemplateVersion → update draft →
+  ReleaseTemplate), checked live on 22 policies.
+- **Feature flags:** `DescribeCdnWhitelist` added as a pre-flight read
+  (SKILL.md, extract.md, gotchas table of field → flag).
+- **WAF order:** Allow ends every check — new overlap procedure (split ranges
+  with `ipaddress.address_exclude`, country/ASN allows narrowed or Manual), also
+  applied to Zone Lockdown.
+- **Contradictions removed:** origin port with a condition (Manual vs
+  ConditionalOrigin), compression off (Rules Engine vs conditional rule), header
+  country variable (doesn't exist), Rules Engine `append` and `contains → match`,
+  serve-stale (console vs not possible), challenges (CDN deny vs WAF bot rule),
+  Worker placeholder origin (`127.0.0.1` vs ask the user), certificate wait time.
+- **Generalised:** test-account wording in Edge Functions, WAF safe-write and
+  domain verification notes; the Auto bucket list now matches what is mapped.
+
+Markdown only. No customer data in the skills (scrub clean). Tests not re-run:
+the test venv is broken and needs `pytest` reinstalled.
+
+## 18. Fresh agent, full 25-host dry run on the vetted skill (2026-12-26)
+
+Clean context, read-only mode, previous run and this file blocked. 407 turns,
+43 min, $15.65; 309 files written; audit log 589 before and after; no `--live`
+attempted. 20 permission denials, all compound shell commands or the agent's
+own scratch scripts (expected).
+
+**Picked up every change from the vet:** read `DescribeCdnWhitelist` first and
+planned around `OverseaFunction`, `SparrowGlobal`, `CustomizeAccessRule` and
+`VariableRequestHeader` = false (no Edge Functions built; those gaps listed as
+not possible); split `192.0.2.0/24` around the blocked IP in the allow group;
+narrowed the country allow with "not in IP group" (24) and "not in ASN" (29);
+managed security headers on all 22 policies; challenges to WAF bot rules (28
+`js`, 25 `captcha`, none in CDN deny lists); hotlink `RefererAccessRule`,
+`CacheKey` sort, `ConditionalOrigin` (path and file type), conditional
+compression, `OriginCertCheck`, `OfflineCache` on every policy.
+
+**Still right:** 22 policies with the live grouping; one encryption policy;
+9 Rules Engine templates, all ≤ 10 sub-rules; 3 certificate orders; WC04 as an
+ACL; 75 CC rules; 78 bot rules; 9 exact redirects on the web host.
+
+**Better than the live run (live fixed or flagged afterwards):**
+- `/health` skip: Cloudflare skipped `http_ratelimit` plus `products` (uaBlock,
+  bic, …). The live rule also skips `user_ua_bot`, i.e. every custom bot rule —
+  wider than Cloudflare — and includes an IP Cloudflare blocks first. The agent
+  skipped only `httpflood` and left that IP out. waf.md's skip row had suggested
+  `user_ua_bot`; corrected.
+- CORS credentials header: the agent kept Cloudflare's condition (Rules Engine,
+  only when `Origin` matches); live sets it unconditionally on the API host.
+- Country-allow carve-out also excludes the custom-rule IP list (stricter;
+  whether Cloudflare's country allow skips custom rules is not documented here).
+
+## 19. End-to-end re-run: teardown, fresh-agent plan, live rebuild (2026-12-26)
+
+**Teardown** of every migration object on the test account (Edge Functions, 161 WAF rules,
+IP groups, WAF onboarding, 25 CDN domains, 31 templates), recounted per stage. The 3 free
+certificates could not be deleted: `DeleteCdnCertificate` refuses Certificate Service
+certificates and that service has no delete action (now in gotchas).
+
+**Plan:** a fresh agent (subscription, `apiKeySource: none`, read-only) extracted the zone from
+Cloudflare itself and planned all 25 hosts: 262 numbered payloads with `{{NNN.Result.…}}`
+placeholders, 35 min. Audit log unchanged. Its WAF stage had two skill-caused faults:
+the waf.md example used `request.uri.path` / `ObjType 2` (2 is the method) for paths, and the
+skill gave no codes for IP, User-Agent, method, query or header conditions, so it marked those
+rules Manual. waf.md now has a table of every live-verified condition code. A second fresh
+agent re-planned only the WAF stage from the corrected skill (21 min): 162 payloads, every
+condition code from the table, the IP/UA challenges, `<script` regex, mig-auth WC02 and
+mig-api WC04 all carried.
+
+**Live rebuild** from those payloads, sent exactly as written in their order (placeholders
+filled from earlier results), each command through the approval prompt:
+- 1 encryption + 22 delivery policies: zero readback differences, locked. 25 domains added.
+- 3 certificates issued in ~16 min (validation TXT records added, then removed).
+- 9 Rules Engine templates: every condition and parameter stored as sent (BytePlus reorders
+  parameters and adds defaults such as `append_query`; compare semantically). Locked, attached.
+- 25 domains online/FullDeployed, HTTPS on, certificate + encryption policy bound.
+- WAF: 25 hosts onboarded, 3 IP groups, 6 access rules, 77 bot rules, 75 rate limits, all
+  read back as sent. **6 of 77 bot rules were stored with a condition swapped** for a bot-library
+  UA regex (`python-urllib3`, `raven-python`) despite one-at-a-time writes 2 s apart; each was
+  corrected by one `UpdateCustomBotConfig` and re-read. The skill now says pacing does not
+  prevent this, and to correct each mismatch on the spot.
+
+**Differences from the first migration** (both more faithful to Cloudflare): hotlink protection
+on every host (zone-wide on Cloudflare; the first run had mig-img only). Fewer bot rules (77 vs
+80): CF03 "under attack" on mig-auth `/login` is reported Manual rather than added as an extra
+JS challenge.

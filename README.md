@@ -196,9 +196,9 @@ The parity tests compare `bpctl`'s `Authorization` header against
 automatically when the SDK is absent; to run them:
 
 ```bash
-python3 -m venv /tmp/sdkvenv
-/tmp/sdkvenv/bin/pip install byteplus-sdk pycryptodome pytz pytest
-/tmp/sdkvenv/bin/python -m pytest tests/ -q
+python3 -m venv .venv
+.venv/bin/pip install byteplus-sdk pycryptodome pytz pytest
+.venv/bin/python -m pytest tests/ -q
 ```
 
 ## Claude Code

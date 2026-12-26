@@ -162,9 +162,11 @@ bpctl call certificate CertificateGetInstance -p instance_id=<cert_id>
 ```
 
 Issued when `Result.content[0].certificate_exist` is `1`, or its `status` is
-`issued` / `active`. Check every 30–60 seconds; DNS propagation usually takes a
-few minutes. Give up after about 15 minutes and report the certificate as
-pending rather than looping forever.
+`issued` / `active`. Check every 30–60 seconds. A single-name certificate has
+taken about 3 minutes, a wildcard about 20. After about 30 minutes report it as
+pending rather than looping forever. Other stages don't have to wait: create
+and attach the policies meanwhile, and bind the certificate (section 7) once it
+is issued.
 
 ### Remove the validation records
 
@@ -240,6 +242,11 @@ bpctl call cdn UpdateTemplateDomain --body '{
   — read them from `bpctl call cdn ListCdnDomains --all` rather than assuming.
 - This is where the encryption policy from stage 3 gets bound. A migrated domain
   without this call serves plain HTTP with no TLS settings at all.
+- **The call replaces the domain's whole binding.** If the domain already has a
+  Rules Engine template, send its `RuleTemplateIds` too, or the rules come off.
+  Read the current binding from `DescribeTemplateDomains` first.
+- Wait for the domain to be `online` / `FullDeployed` before binding; a
+  domain still deploying a change can refuse it.
 
 ### Domains that only need a certificate
 

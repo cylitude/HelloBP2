@@ -82,9 +82,24 @@ SERVICES: dict[str, ServiceSpec] = {
         signing_name="CDN",
         version="2021-03-01",
         doc="https://docs.byteplus.com/en/docs/byteplus-cdn/learning_path_api_en",
+        # Edge Functions, Edge KV and Sparrow reads are documented as GET (each
+        # action's reference page, checked 2026-12-25); POST answers a bare 404.
+        get_actions=frozenset(
+            {
+                "GetFunction", "ListFunction", "ListFunctionDomains",
+                "ListVersions", "GetSnapshot", "GetScriptSourceCode",
+                "GetSourceCode", "ListTicket", "GetTicket", "GetEnv",
+                "ListContinentCluster", "ListContinent", "ListCountry",
+                "ListCronJob", "ListCronJobTask", "GetCronJob",
+                "ListCronJobTaskLog", "GetKvNamespace", "GetKeyValue",
+                "ListKvNamespace", "ListKvKey", "ListSparrow", "GetSparrow",
+                "ListSparrowDomains",
+            }
+        ),
         notes=(
-            "All CDN actions are POST to '/' with Action and Version in the "
-            "query string and the payload as a JSON body."
+            "CDN actions are POST to '/' with Action and Version in the query "
+            "string and the payload as a JSON body — except Edge Functions, "
+            "Edge KV and Sparrow reads, which are GET with query parameters."
         ),
     ),
     "waf": ServiceSpec(
