@@ -219,6 +219,7 @@ font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial
 main{max-width:1120px;margin:0 auto;padding:32px 24px 64px}
 h1{font-size:26px;margin:0 0 4px}h2{font-size:19px;margin:36px 0 10px}
 h3{font-size:14px;margin:22px 0 4px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.refs{font-size:11.5px;color:var(--muted);font-family:ui-monospace,Menlo,monospace}
 .sub{color:var(--muted);margin:0 0 20px}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:20px 0}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
@@ -245,6 +246,12 @@ const q=document.getElementById('q');
 q&&q.addEventListener('input',()=>{const t=q.value.toLowerCase();
 document.querySelectorAll('tbody tr').forEach(r=>{r.style.display=r.textContent.toLowerCase().includes(t)?'':'none'});});
 """
+
+
+def _feat(i: dict) -> str:
+    """Feature name, with the Cloudflare items it came from underneath."""
+    refs = ", ".join(str(r) for r in (i.get("cloudflare_refs") or []) if r)
+    return f"<b>{_e(i.get('feature'))}</b>" + (f'<br><span class="refs">{_e(refs)}</span>' if refs else "")
 
 
 def _e(text) -> str:
@@ -296,11 +303,11 @@ def to_html(m: dict, created: dict | None = None) -> str:
     def item_rows(status):
         return [i for i in m["items"] if i.get("status") == status]
 
-    rows = [(f"<b>{_e(i.get('feature'))}</b>", _e(_hosts_text(i)), _e(i.get("cloudflare")), _e(i.get("byteplus")))
+    rows = [(_feat(i), _e(_hosts_text(i)), _e(i.get("cloudflare")), _e(i.get("byteplus")))
             for i in item_rows(MIGRATED)]
     if rows:
         parts += [f"<h2>{verb} ({len(rows)})</h2>", _table(("Feature", "Hosts", "On Cloudflare", "On BytePlus"), rows)]
-    rows = [(f"<b>{_e(i.get('feature'))}</b>", _e(_hosts_text(i)), _e(i.get("byteplus")), _e(i.get("differs") or i.get("why")))
+    rows = [(_feat(i), _e(_hosts_text(i)), _e(i.get("byteplus")), _e(i.get("differs") or i.get("why")))
             for i in item_rows(APPROX)]
     if rows:
         parts += [f"<h2>Approximate ({len(rows)})</h2><p class='muted'>No exact BytePlus field, so the closest "
@@ -312,12 +319,12 @@ def to_html(m: dict, created: dict | None = None) -> str:
         order = list(REASONS)
         for reason in sorted({i.get("reason") or "" for i in not_rows}, key=lambda r: order.index(r) if r in order else 99):
             group = [i for i in not_rows if (i.get("reason") or "") == reason]
-            rows = [(f"<b>{_e(i.get('feature'))}</b>" + (f"<div class='muted'>flag <code>{_e(i['flag'])}</code></div>" if i.get("flag") else ""),
+            rows = [(_feat(i) + (f"<div class='muted'>flag <code>{_e(i['flag'])}</code></div>" if i.get("flag") else ""),
                      _e(_hosts_text(i)), _e(i.get("why")), _e(i.get("action")))
                     for i in group]
             parts += [f"<h3>{_e(REASONS.get(reason, reason or 'Other'))} ({len(group)})</h3>",
                       _table(("Feature", "Hosts", "Why", "What to do"), rows)]
-    rows = [(f"<b>{_e(i.get('feature'))}</b>", _e(_hosts_text(i)), _e(i.get("why")), _e(i.get("action")))
+    rows = [(_feat(i), _e(_hosts_text(i)), _e(i.get("why")), _e(i.get("action")))
             for i in item_rows(ALREADY)]
     if rows:
         parts += [f"<h2>Already on BytePlus ({len(rows)})</h2><p class='muted'>These names already exist on the "

@@ -421,19 +421,19 @@ whole rule is **manual**: Rules Engine, condition recreated.
 ### More policy fields that close gaps
 
 BytePlus's full domain-config reference (`DescribeCdnConfig`) has fields that
-match Cloudflare features this guide otherwise calls gaps. Rows marked
-**documented** come from that reference and haven't been accepted live yet:
-include them, then check the readback, and fall back to the older mapping if
-BytePlus rejects or drops them.
+match Cloudflare features this guide otherwise calls gaps. Every payload below
+was **created and read back exactly as sent** (2026-12-27); BytePlus upper-cases
+`Methods` and adds `"Connective": "OR"` to conditions, so compare those
+case-insensitively and ignore the added default.
 
 | Cloudflare | BytePlus policy field | Notes |
 |---|---|---|
-| Custom rule that only blocks HTTP methods, host-wide (`http.request.method in {"PUT" "DELETE"}` → block, no other condition) | `MethodDeniedRule: {"Switch": true, "Methods": "put,delete"}` — lower case, comma-separated; `get post delete put head patch connect options` | **documented**, 1:1. With any other condition it stays a WAF rule |
-| Cache rule `status_code_ttl` (e.g. cache 404 for 60 s) | `NegativeCache: [{"Condition": {"ConditionRule": [{"Object": "directory", "Operator": "match", "Type": "url", "Value": "/"}]}, "NegativeCacheRule": {"Action": "cache", "StatusCode": "404", "Ttl": 60, "IgnoreCase": true}}]` — `StatusCode` one code, or `4xx` / `5xx`; condition `filetype`, `directory` or `path` | **documented**, 1:1 when the rule's scope is one of those three |
-| URL normalization (`GET /zones/<id>/url_normalization`) with `scope: "both"` (the normalized URL also goes to the origin) | `UrlNormalize: {"Switch": true, "NormalizeObject": ["dot_segments", "back_slashes", "successive_slashes"]}` | **documented**, Approximate: Cloudflare's own normalization also decodes percent-encoding. `scope: "incoming"` (the default) changes only what rules see, so leave `UrlNormalize` off |
-| Custom error rule / custom error page that sends visitors to a page | `CustomErrorPage: {"Switch": true, "ErrorPageRule": [{"StatusCode": "5xx", "ErrorPageAction": {"Action": "redirect", "RedirectCode": "302", "RedirectUrl": "https://…"}}]}` | **documented**, Approximate: BytePlus redirects to the page; Cloudflare serves it in place. Page content served inline from the rule stays `needs_person` |
-| URI rewrite of the query string alone (`uri.query`) | `OriginArg` rules: `include`, `exclude`, `includePart` / `excludePart` (`"a;b"`), `addPart` / `set` (`"k=v;k2=v2"`), per `filetype` / `directory` / `path` / `regex` | **documented**; replaces the Rules Engine route for static query rewrites. A dynamic query (from a field) stays Rules Engine |
-| WAF rule on the `Origin` header (allow or block listed sites) | `OriginAccessRule: {"Switch": true, "RuleType": "allow"|"deny", "Origins": [...], "AllowEmpty": true, "IgnoreCase": true}` | **documented**, 1:1 for a plain host-wide list |
+| Custom rule that only blocks HTTP methods, host-wide (`http.request.method in {"PUT" "DELETE"}` → block, no other condition) | `MethodDeniedRule: {"Switch": true, "Methods": "put,delete"}` — lower case, comma-separated; `get post delete put head patch connect options` | 1:1. With any other condition it stays a WAF rule |
+| Cache rule `status_code_ttl` (e.g. cache 404 for 60 s) | `NegativeCache: [{"Condition": {"ConditionRule": [{"Object": "directory", "Operator": "match", "Type": "url", "Value": "/"}]}, "NegativeCacheRule": {"Action": "cache", "StatusCode": "404", "Ttl": 60, "IgnoreCase": true}}]` — `StatusCode` one code, or `4xx` / `5xx`; condition `filetype`, `directory` or `path` | 1:1 when the rule's scope is one of those three |
+| URL normalization (`GET /zones/<id>/url_normalization`) with `scope: "both"` (the normalized URL also goes to the origin) | `UrlNormalize: {"Switch": true, "NormalizeObject": ["dot_segments", "back_slashes", "successive_slashes"]}` | Approximate: Cloudflare's own normalization also decodes percent-encoding. `scope: "incoming"` (the default) changes only what rules see, so leave `UrlNormalize` off |
+| Custom error rule / custom error page that sends visitors to a page | `CustomErrorPage: {"Switch": true, "ErrorPageRule": [{"ErrorPageAction": {"Action": "redirect", "StatusCode": "5xx", "RedirectCode": "302", "RedirectUrl": "https://…"}}]}` — **`StatusCode` goes inside `ErrorPageAction`** (400–599, `4xx` or `5xx`); beside it, as the reference shows, is refused | Approximate: BytePlus redirects to the page; Cloudflare serves it in place. Page content served inline from the rule stays `needs_person` |
+| URI rewrite of the query string alone (`uri.query`) | `OriginArg` rules: `include`, `exclude`, `includePart` / `excludePart` (`"a;b"`), `addPart` / `set` (`"k=v;k2=v2"`), per `filetype` / `directory` / `path` / `regex` | replaces the Rules Engine route for static query rewrites. A dynamic query (from a field) stays Rules Engine |
+| WAF rule on the `Origin` header (allow or block listed sites) | `OriginAccessRule: {"Switch": true, "RuleType": "allow"|"deny", "Origins": [...], "AllowEmpty": true, "IgnoreCase": true}` | 1:1 for a plain host-wide list |
 | Origin redirects (Cloudflare passes an origin's 3xx to the visitor) | `FollowRedirect` stays **off** — BytePlus's default, read back on new domains | nothing to set; never turn it on in a migration |
 
 No Cloudflare counterpart — leave these off: `OriginRetry`, `PageOptimization`

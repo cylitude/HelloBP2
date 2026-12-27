@@ -593,6 +593,44 @@ CF_NEEDS = {"#zone:read": "read the zone", "#zone_settings:read": "read zone set
             "#dns_records:read": "read DNS", "#dns_records:edit": "publish certificate validation records"}
 
 
+# What a migration reads from Cloudflare, and the token permission each needs.
+# A 404 means "nothing configured" and counts as readable.
+CF_READS = [
+    ("DNS records", "/dns_records", {"per_page": 1}, "DNS Read"),
+    ("zone settings", "/settings", None, "Zone Settings Read"),
+    ("redirect rules", "/rulesets/phases/http_request_dynamic_redirect/entrypoint", None, "Single Redirect Read"),
+    ("URL rewrite rules", "/rulesets/phases/http_request_transform/entrypoint", None, "Transform Rules Read"),
+    ("request header rules", "/rulesets/phases/http_request_late_transform/entrypoint", None, "Transform Rules Read"),
+    ("response header rules", "/rulesets/phases/http_response_headers_transform/entrypoint", None, "Transform Rules Read"),
+    ("cache rules", "/rulesets/phases/http_request_cache_settings/entrypoint", None, "Cache Rules Read"),
+    ("origin rules", "/rulesets/phases/http_request_origin/entrypoint", None, "Origin Rules Read"),
+    ("configuration rules", "/rulesets/phases/http_config_settings/entrypoint", None, "Config Rules Read"),
+    ("compression rules", "/rulesets/phases/http_response_compression/entrypoint", None, "Compression Rules Read"),
+    ("WAF custom rules", "/rulesets/phases/http_request_firewall_custom/entrypoint", None, "Zone WAF Read"),
+    ("rate limiting rules", "/rulesets/phases/http_ratelimit/entrypoint", None, "Zone WAF Read"),
+    ("IP access rules", "/firewall/access_rules/rules", {"per_page": 1}, "Firewall Services Read"),
+    ("User-Agent rules", "/firewall/ua_rules", {"per_page": 1}, "Firewall Services Read"),
+    ("Page Rules", "/pagerules", None, "Page Rules Read, on a user token (My Profile → API Tokens)"),
+    ("certificates", "/ssl/certificate_packs", {"per_page": 1}, "SSL and Certificates Read"),
+]
+CF_CORE = {"DNS records", "zone settings"}
+
+
+def cf_read_check(client, zone_id: str) -> list:
+    """Try every read a migration needs on one zone. Reads only. Returns the
+    areas the token can't read, each with the permission to add."""
+    missing = []
+    for area, path, params, permission in CF_READS:
+        try:
+            client.call("GET", f"/zones/{zone_id}{path}", params=params)
+        except CloudflareError as exc:
+            if exc.status == 404:
+                continue
+            missing.append({"area": area, "permission": permission,
+                            "error": str(exc).split("\n")[0][:160]})
+    return missing
+
+
 def account_path(name: str) -> Path:
     return Path.home() / ".hellobp" / f"{name}.json"
 
@@ -606,7 +644,8 @@ def _write_account(path: Path, data: dict) -> None:
     os.chmod(path, 0o600)
 
 
-def readiness(name: str, *, cf_profile: str | None = None, timeout: int = 20) -> dict:
+def readiness(name: str, *, cf_profile: str | None = None, timeout: int = 20,
+              zone: str | None = None) -> dict:
     """Read-only checks for account <name>: BytePlus signing, feature flags,
     and what the Cloudflare token can see and do. No secrets in the result."""
     out = {"account": name, "account_file": str(account_path(name)), "byteplus": {}, "cloudflare": {}}
@@ -643,9 +682,9 @@ def readiness(name: str, *, cf_profile: str | None = None, timeout: int = 20) ->
         out["cloudflare"] = {"ok": False, "error": f"no saved Cloudflare token named {profile!r}; run `bpctl setup {name}`"}
         return out
     from .config import CloudflareCredentials
+    client = CloudflareClient(CloudflareCredentials(api_token=token), timeout=timeout)
     try:
-        zones = CloudflareClient(CloudflareCredentials(api_token=token), timeout=timeout) \
-            .call("GET", "/zones", params={"per_page": 50}).body.get("result") or []
+        zones = client.call("GET", "/zones", params={"per_page": 50}).body.get("result") or []
     except CloudflareError as exc:
         out["cloudflare"] = {"ok": False, "error": str(exc).split("\n")[0]}
         return out
@@ -657,6 +696,16 @@ def readiness(name: str, *, cf_profile: str | None = None, timeout: int = 20) ->
                      "ready": not missing, "missing": missing})
     out["cloudflare"] = {"ok": bool(rows), "zones": rows,
                          **({} if rows else {"error": "the token can see no zones"})}
+    if zone:
+        match = next((z for z in zones if (z.get("name") or "").lower() == zone.lower()), None)
+        if not match:
+            out["cloudflare"].update(ok=False, error=f"the token can't see {zone}")
+            return out
+        unreadable = cf_read_check(client, match["id"])
+        out["cloudflare"]["reads"] = {"zone": zone, "unreadable": unreadable}
+        if any(u["area"] in CF_CORE for u in unreadable):
+            out["cloudflare"]["ok"] = False
+            out["cloudflare"]["error"] = "the token can't read the zone's DNS records or settings"
     return out
 
 
@@ -684,6 +733,14 @@ def _print_readiness(r: dict, write) -> None:
             write(f"  ✓ {z['zone']} ({z.get('plan') or 'plan unknown'})\n")
         else:
             write(f"  ! {z['zone']}: token cannot {', '.join(z['missing'])}\n")
+    reads = cf.get("reads")
+    if reads:
+        if not reads["unreadable"]:
+            write(f"  ✓ can read everything a migration of {reads['zone']} needs\n")
+        for u in reads["unreadable"]:
+            write(f"  ! can't read {u['area']} — add {u['permission']}\n")
+        if reads["unreadable"]:
+            write("    Until then those are reported as 'not read', never as 'nothing configured'.\n")
 
 
 def cmd_setup(args) -> int:
@@ -691,7 +748,8 @@ def cmd_setup(args) -> int:
         name = args.name
         if not name:
             return _fail("usage: bpctl setup --check <name>")
-        result = readiness(cftokens.check_name(name), cf_profile=args.cf_profile, timeout=args.timeout or 20)
+        result = readiness(cftokens.check_name(name), cf_profile=args.cf_profile,
+                           timeout=args.timeout or 20, zone=args.zone)
         ready = result["byteplus"].get("ok") and result["cloudflare"].get("ok")
         return _emit({"ok": bool(ready), **result})
 
@@ -1060,6 +1118,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name", nargs="?", help="a short name for the customer or account, e.g. acme")
     p.add_argument("--check", action="store_true",
                    help="only re-run the read-only checks for a saved account (agents may run this)")
+    p.add_argument("--zone", help="with --check: also try every read a migration of this zone needs")
     p.set_defaults(func=cmd_setup)
 
     p = sub.add_parser("migrate", parents=[common],

@@ -67,12 +67,14 @@ and `--cf-profile <account>` on every `bpctl cf` (if no Cloudflare profile has
 that name, `bpctl cf-token which <zone>` finds the one that can see the zone).
 
 ```bash
-bpctl setup --check <account> [--cf-profile <profile>]
+bpctl setup --check <account> --zone <zone> [--cf-profile <profile>]
 ```
 
 Read-only. It checks the BytePlus keys and signing, lists the account's feature
-flags that are off, and shows which zones the Cloudflare token can read and
-whether it can edit their DNS. **If it isn't ready, stop** and tell the user to
+flags that are off, shows which zones the Cloudflare token can read and
+whether it can edit their DNS, and — with `--zone` — tries every read the
+extract needs and lists any it can't do, with the permission to add (report
+those areas `not_read`; never treat them as "nothing configured"). **If it isn't ready, stop** and tell the user to
 run `bpctl setup <account>` in their own terminal — it asks for the keys there,
 hidden. Never ask for a key or token in the chat.
 

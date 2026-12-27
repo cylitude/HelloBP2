@@ -706,3 +706,20 @@ live) and **24 bot rules (77 live)** — it reported challenge-mode IP access an
 as "needs a person". Cause: `waf.md` and one `mapping.md` table still said "skip" / "manual"
 for them while the WAF section maps them to bot rules. Fixed: both now point at
 `CreateCustomBotConfig` (Approximate), with IP ranges the only Manual case.
+
+## 21. Improvements before the end-to-end test (2026-12-27)
+
+- **Seven policy fields proven live.** One unattached policy carrying `MethodDeniedRule`,
+  `NegativeCache`, `UrlNormalize`, `CustomErrorPage`, `OriginArg`, `OriginAccessRule` and
+  `FollowRedirect` was created, read back and deleted. All stored as sent (methods upper-cased,
+  `Connective: OR` added). One correction: `CustomErrorPage`'s `StatusCode` goes **inside**
+  `ErrorPageAction` — beside it is refused. mapping.md no longer marks them "documented".
+- **`bpctl setup --check <account> --zone <zone>`** tries every Cloudflare read the extract
+  needs (16 areas) and names the permission for each it can't do. Live on a test zone it
+  flagged exactly the known gap (Page Rules on an account-owned token, code 1011).
+- **Existing certificates.** `CertificateGetInstance {}` lists every certificate on the account,
+  including free ones whose domains were deleted (7 on the test account; `ListCdnCertInfo`
+  showed none). The certificate stage now reuses an issued certificate that covers the host.
+- **`cloudflare_refs`** on every report item names the Cloudflare rules and settings it came
+  from, shown under the feature in `report.html`.
+- 207 tests.

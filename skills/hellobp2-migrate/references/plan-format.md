@@ -245,7 +245,8 @@ Never delete a record this migration didn't create.
   ],
   "items": [
     {"feature": "Always Use HTTPS", "hosts": ["all"], "status": "migrated",
-     "cloudflare": "on", "byteplus": "HTTPS.ForcedRedirect 301", "steps": ["001"]},
+     "cloudflare": "on", "byteplus": "HTTPS.ForcedRedirect 301", "steps": ["001"],
+     "cloudflare_refs": ["always_use_https"]},
     {"feature": "Managed challenge on /login", "hosts": ["www.example.com"], "status": "approximate",
      "byteplus": "WAF bot rule, JS challenge", "differs": "JS challenge instead of a managed challenge; verified bots are not exempt",
      "steps": ["175"]},
@@ -266,6 +267,7 @@ Never delete a record this migration didn't create.
 | `reason` | for `not_migrated`: `no_equivalent`, `flag_off` (with `flag`), `needs_person`, `cloudflare_only`, `out_of_scope`, `not_read`, `already_there` |
 | `steps` | the step ids that carry this item. **Always fill it** for migrated and approximate items: if any of them fails live, the report moves the item to *Not migrated — failed* with the error |
 | `hosts` | `["all"]`, or the host names |
+| `cloudflare_refs` | what this item came from on Cloudflare, so a customer can trace every rule: each rule's `description` (its `id` when it has none), the setting name (`min_tls_version`), the list or record name. Fill it for every item |
 | `why`, `action` | plain words for the customer: why it didn't move, and what to do about it |
 
 One item per feature **per distinct outcome**: "HSTS on all hosts" is one item;

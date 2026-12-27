@@ -25,5 +25,5 @@
    "section": "Free DV certificates (no public API reference)"
   }
  ],
- "note": "BytePlus publishes no API reference for the Certificate Service. These five actions are verified live. There is no list endpoint: enumerate certificates with cdn ListCdnCertInfo."
+ "note": "BytePlus publishes no API reference for the Certificate Service. These five actions are verified live. CertificateGetInstance with an empty body lists every certificate on the account (also unbound ones); cdn ListCdnCertInfo lists only certificates bound to a domain."
 }

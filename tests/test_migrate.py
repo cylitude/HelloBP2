@@ -237,3 +237,13 @@ def test_report_counts_already_there_on_its_own(tmp_path):
     html = report.to_html(m)
     assert "Already on BytePlus (1)" in html and "Not migrated (1)" in html
     assert "| 0 | 0 | 1 | 1 |" in report.to_markdown(m)
+
+
+def test_report_shows_where_each_item_came_from(tmp_path):
+    write_plan(tmp_path, [])
+    (tmp_path / "plan" / "report.json").write_text(json.dumps({
+        "format": "hellobp-report/1", "zone": "example.com", "items": [
+            {"feature": "Old host redirect", "status": "not_migrated", "reason": "needs_person",
+             "cloudflare_refs": ["shop redirect <1>", "min_tls_version"]}]}))
+    html = report.to_html(report.merge(*report.load(tmp_path)))
+    assert 'class="refs">shop redirect &lt;1&gt;, min_tls_version<' in html

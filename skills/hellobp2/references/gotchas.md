@@ -127,12 +127,14 @@ success without checking. `bpctl` raises on both.
 
 ## Certificates
 
-**There is no list endpoint.** Every candidate action name —
-`CertificateListInstances`, `CertificateGetInstances`,
-`CertificateDescribeInstances`, `CertificateListInstance` — returns
-`404 InvalidActionOrVersion` on API version 2021-06-01.
+**The list is `CertificateGetInstance` with an empty body.** It returns every
+certificate on the account (`count`, `content[]`), whatever `InstanceId` you
+pass — including free certificates whose domains were deleted, which the CDN
+lists no longer show. Names like `CertificateListInstances`,
+`CertificateGetInstances`, `CertificateDescribeInstances` and
+`CertificateListInstance` return `404 InvalidActionOrVersion`.
 
-To enumerate certificates, use the **CDN** service instead:
+The **CDN** service lists only certificates bound to a domain:
 
 ```bash
 bpctl call cdn ListCdnCertInfo

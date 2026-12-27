@@ -6,16 +6,33 @@ certificates, migration or not.
 
 Two API facts shape everything here:
 
-- **The Certificate Service has no list endpoint.** Every `CertificateList*`
-  name returns 404. Enumerate certificates through the **CDN** service.
+- **List every certificate with `CertificateGetInstance {}`** — the empty body
+  returns the account's whole list, including certificates no domain uses any
+  more. `CertificateList*` names don't exist (404).
 - **`BatchDeployCert` takes `Domain` as a comma-joined string**, 50 names at
   most per call — not an array.
 
 ## 1. Know what already exists
 
 ```bash
+bpctl call certificate CertificateGetInstance --body '{}'
 bpctl call cdn ListCdnCertInfo --all --page-size 100
 ```
+
+`CertificateGetInstance` **with an empty body (`{}`) lists every certificate on
+the account** — including free ones whose domains were deleted, which
+`ListCdnCertInfo` no longer shows (checked live 2026-12-27; it ignores an
+`InstanceId` and always returns the full list). Per item: `id` (the `cert-…`
+`CertId` to bind), `common_name`, `applicable_domains` (comma-wrapped, e.g.
+`",*.example.com,"`), `certificate_not_after`, `order_status` (`300` = issued),
+`certificate_revoked`, `deleted`, `disabled`.
+
+**Before ordering, reuse.** If an issued certificate (`order_status` 300, not
+revoked, deleted or disabled) covers the host — an exact name, or a `*.` name
+one level above it — and expires more than 30 days from now, bind its `id`
+instead of ordering: a new order costs free quota and a validation record. Say
+which certificate was reused and when it expires. `ListCdnCertInfo` below shows
+only certificates bound to a domain.
 
 `PageSize` above 100 is rejected. For each certificate, report `CertId`, name
 (`Desc` or `CertName`), `ExpireTime` and `Status`. `ExpireTime` is epoch

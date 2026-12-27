@@ -133,3 +133,33 @@ def test_error_renders_code_and_hint():
     err = CloudflareError("boom", status=403, code=9109, hint="needs Zone:DNS:Edit")
     text = str(err)
     assert "boom" in text and "9109" in text and "Zone:DNS:Edit" in text
+
+
+def test_setup_read_check_names_the_missing_permission():
+    """`bpctl setup --check --zone` tries every read the extract needs: a 404
+    means nothing configured (fine); any other refusal names the permission."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "hellobp2" / "scripts"))
+    from bpctl.cli import cf_read_check, CF_READS
+    from bpctl.cloudflare import CloudflareError
+
+    calls = []
+
+    class Fake:
+        def call(self, method, path, params=None):
+            assert method == "GET"
+            calls.append(path)
+            if path.endswith("/pagerules"):
+                raise CloudflareError("account owned tokens", status=400, code=1011)
+            if "http_request_origin" in path:
+                raise CloudflareError("not found", status=404)
+            if "firewall/ua_rules" in path:
+                raise CloudflareError("Authentication error", status=403, code=10000)
+            return None
+
+    missing = cf_read_check(Fake(), "z1")
+    assert len(calls) == len(CF_READS)
+    assert all(p.startswith("/zones/z1/") for p in calls)
+    assert {m["area"] for m in missing} == {"Page Rules", "User-Agent rules"}
+    assert "user token" in next(m for m in missing if m["area"] == "Page Rules")["permission"]

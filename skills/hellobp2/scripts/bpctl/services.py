@@ -174,11 +174,10 @@ SERVICES: dict[str, ServiceSpec] = {
         ),
         action_prefix="Certificate",
         notes=(
-            "The Certificate Service has no list endpoint — every "
-            "CertificateList* / CertificateGetInstances / "
-            "CertificateDescribeInstances action name returns 404 "
-            "InvalidActionOrVersion. To enumerate certificates use the CDN "
-            "service's ListCdnCertInfo or ListCertInfo instead."
+            "CertificateGetInstance with an empty body ({}) lists every "
+            "certificate on the account, including ones no domain uses; "
+            "CertificateList* / CertificateGetInstances names return 404. "
+            "The CDN service's ListCdnCertInfo shows only bound certificates."
         ),
     ),
 }

@@ -7,7 +7,9 @@ Get HelloBP ready for account `$ARGUMENTS`.
 
 1. If an account name was given, run the read-only check:
    `bpctl setup --check $ARGUMENTS` (add `--cf-profile <name>` if the user said
-   their Cloudflare token is saved under another name).
+   their Cloudflare token is saved under another name, and `--zone <zone>` if
+   they named the zone they'll migrate: it then lists any Cloudflare area the
+   token can't read, with the permission to add).
 2. If it reports ready, say so in two lines: BytePlus signing works, which
    feature flags are off, and which Cloudflare zones the token can migrate.
    Then suggest `/hellobp2:assess <zone> <account>` or `/hellobp2:migrate <zone> <account>`.

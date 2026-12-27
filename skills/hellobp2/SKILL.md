@@ -305,8 +305,10 @@ before writing any config payload.
 - **A named `--config` outranks `~/.byteplus/config`.** With several accounts
   configured, always pass it, and check `whoami`'s bracketed source path before
   any write — otherwise you may be writing to the wrong customer's account.
-- **The Certificate Service has no list endpoint.** Every `CertificateList*`
-  name returns 404. Enumerate certs via the *CDN* service's `ListCdnCertInfo`.
+- **List every certificate with `bpctl call certificate CertificateGetInstance
+  --body '{}'`** — it returns the whole account, including certificates no
+  domain uses any more. `ListCdnCertInfo` shows only bound ones. Reuse an issued
+  certificate that covers the host before ordering a new one.
 - **`BatchDeployCert` takes `Domain` as a comma-joined string**, not an array,
   max 50 per call.
 - **DNS `CreateRecord` puts priorities inside `Value`.** MX is
