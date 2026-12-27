@@ -20,7 +20,7 @@ window — your agent cannot clone a repo it has not got yet.
 ### 1. Get it and install
 
 ```bash
-git clone https://github.com/cyruswong-sudo/HelloBP2.git
+git clone https://github.com/cylitude/HelloBP2.git
 cd HelloBP2
 ./install.sh
 ```

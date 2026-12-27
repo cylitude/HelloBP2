@@ -79,7 +79,7 @@ Nothing to `pip install` for normal use.
 From a fresh clone:
 
 ```bash
-git clone https://github.com/cyruswong-sudo/HelloBP2.git
+git clone https://github.com/cylitude/HelloBP2.git
 cd HelloBP2 && ./install.sh
 ```
 

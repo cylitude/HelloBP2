@@ -2,7 +2,7 @@
   "name": "hellobp-marketplace",
   "description": "HelloBP: BytePlus CDN, WAF, DNS, GTM and certificates for Claude Code, with Cloudflare-to-BytePlus migration.",
   "owner": {
-    "name": "cyruswong-sudo"
+    "name": "cylitude"
   },
   "plugins": [
     {
