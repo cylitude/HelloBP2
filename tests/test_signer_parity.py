@@ -130,6 +130,16 @@ CASES = [
     ),
     pytest.param(
         "POST",
+        "gtm.byteplusapi.com",
+        "gtm",
+        "ap-southeast-1",
+        {"Action": "ListGtms", "Version": "2023-01-01"},
+        json.dumps({"PageNumber": 1, "PageSize": 1}, separators=(",", ":")).encode(),
+        "application/json",
+        id="gtm-post-json",
+    ),
+    pytest.param(
+        "POST",
         "cdn.byteplusapi.com",
         "CDN",
         "ap-southeast-3",
