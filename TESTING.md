@@ -663,3 +663,46 @@ filled from earlier results), each command through the approval prompt:
 on every host (zone-wide on Cloudflare; the first run had mig-img only). Fewer bot rules (77 vs
 80): CF03 "under attack" on mig-auth `/login` is reported Manual rather than added as an extra
 JS challenge.
+
+## 20. One-command migration: setup, plan runner, report (2026-12-27)
+
+What was added: `bpctl setup` (keys and token typed hidden, then checked), `bpctl migrate
+apply | status | verify | report` (runs the agent's `plan/steps.json` with one approval),
+`report.html` + `report.md`, and the `/hellobp2:*` slash commands. Spec:
+`skills/hellobp2-migrate/references/plan-format.md`.
+
+**Unit tests:** 205 pass. The executor's tests cover: a preview sends nothing; `--live` is
+refused unless the plan was previewed exactly as it is and the preview had no failures;
+destructive steps need `--allow-destructive`; writes are never retried; failed steps skip
+their dependents; a live run resumes without resending finished steps; readback repair; wait
+polling; `verify` only reads; an empty plan previews and reports; failed live steps move
+their items out of "Migrated"; "already on BytePlus" items get their own count.
+
+**Against the test account (read-only):**
+
+- `bpctl setup --check <account> --cf-profile <profile>`: signing ok, the account's
+  switched-off feature flags listed, the Cloudflare zone ready (DNS edit present).
+- The 292-step plan of the §19 rebuild, converted to `steps.json`, previews `ok: true`:
+  289 writes, every placeholder resolved or marked, no read sent that needs an earlier write
+  (a bug found here: a certificate read was sent with an unresolved id — fixed, tested).
+- Readback specs checked against real BytePlus answers for every object type: delivery and
+  encryption policies, Rules Engine, IP groups, access, bot and rate-limit rules. The bot
+  rule check flags the storage fault §19 corrected by hand.
+
+**Fresh agent, `/hellobp2:assess`, on an account that already has the zone:** 7 minutes,
+subscription (`apiKeySource: none`), audit log unchanged. It found all 25 hosts on BytePlus
+and planned zero writes, which is correct. It exposed two gaps, both fixed: an empty plan
+could not be previewed, and there was no reason for "already on BytePlus" (the agent invented
+one, and the report counted those items as not migrated). Now `already_there`, shown
+separately.
+
+**Fresh agent, `/hellobp2:assess`, planning every host as new (read-only):** 28 minutes,
+subscription, audit log unchanged. It wrote a 220-step `steps.json` that previews clean (220
+previewed, 0 failed) and a complete `report.json`: 69 items — 26 migrated, 16 approximate, 27 not
+migrated, each with a reason — plus 23 hosts, the account requests and the warnings
+(Authenticated Origin Pulls, IPv6-only origins, Workers placeholders). Against the live §19
+rebuild: same policies, Rules Engine sets, certificates and IP groups; 69 rate-limit rules (75
+live) and **24 bot rules (77 live)** — it reported challenge-mode IP access and User-Agent rules
+as "needs a person". Cause: `waf.md` and one `mapping.md` table still said "skip" / "manual"
+for them while the WAF section maps them to bot rules. Fixed: both now point at
+`CreateCustomBotConfig` (Approximate), with IP ranges the only Manual case.

@@ -54,7 +54,7 @@ API is unavailable means there are none to read there — note it and carry on.
 |---|---|
 | target `ip`, `ip_range` or `ip6`, mode `block` | **Block** |
 | target `ip`, `ip_range` or `ip6`, mode `whitelist` (Cloudflare's name for allow) | **Allow** |
-| mode `challenge`, `js_challenge`, `managed_challenge` | skip — no WAF ACL equivalent |
+| mode `challenge`, `js_challenge`, `managed_challenge` | not an ACL — **WAF bot rule**, Approximate — one `CreateCustomBotConfig` per proxied host (these rules are zone-wide), `Action` `js` (`js_challenge`, `managed_challenge`) or `captcha` (`challenge`), conditions OR'ed: one address `ObjType 12` / `Opretar 2`, a country `Opretar 25`, an ASN `Opretar 28` (see "Per-host conditions and challenges"). An IP **range** has no verified bot-rule operator: report it Manual |
 | target `country`, mode `block` | not an IP list — CDN `AreaAccessRule` deny (mapping.md, country codes), or WAF `UpdateAreaBlockRule` when the domain is in WAF |
 | target `country`, mode `whitelist` | **never** an `AreaAccessRule` allow (that blocks every other country). WAF `CreateAclRule` with `AclType: "Allow"`, `IpAddType: 4`, `IpLocationCountry: ["SG"]`. Codes from `GetAreaBlockInfo`. **But** it also lets through every blocked IP or ASN located in that country, which Cloudflare didn't — see "Overlapping allow and block" |
 | target `asn` | not an IP list — a WAF custom rule (`AccurateGroup`, operator 28 = ASN) |
@@ -68,13 +68,14 @@ API is unavailable means there are none to read there — note it and carry on.
 | pure IP match, action `allow` or `skip` (Cloudflare's replacement for allow) | **Allow** |
 | negated (`not ip.src …`, `ip.src ne …`) | skip — as a plain list it would do the opposite |
 | IP combined with another field (`… and http.request.uri.path …`) | skip — a bare IP list would broaden the rule; recreate as a WAF custom rule |
-| `challenge` actions | skip |
+| `challenge` actions | not an ACL — a WAF bot rule ("Per-host conditions and challenges" below) |
 | `ip.src in $named_list` | resolve the list's items (kind `ip`), then treat as a pure IP match. If the list can't be read, skip and say so |
 | `ip.src … or <another field>` | skip — each part needs its own rule; report it |
 
 Normalise every value to CIDR: a single IPv4 address becomes `/32`, a single
 IPv6 address `/128`. Drop duplicates. **The same value in both Block and Allow
-is a conflict** — list it and ask the user which wins.
+is a conflict** — Block wins (an approximation never widens access); report
+the conflict in `report.json`.
 
 ### Overlapping allow and block
 
@@ -111,9 +112,10 @@ creating any Allow rule:
 A Block rule never needs carving: a block inside an allowed range is exactly
 what step 1 handles.
 
-Show the user the counts, the skipped rules with reasons, and the conflicts.
-Offer to write `migration/<zone>/block-ips.csv`, `allow-ips.csv` and
-`all-ips.csv` (columns `ip, cidr, action, source, note`) for review.
+Put the counts, the skipped rules with reasons, and the conflicts in
+`report.json`. On request, write `migration/<zone>/block-ips.csv`,
+`allow-ips.csv` and `all-ips.csv` (columns `ip, cidr, action, source, note`)
+for review.
 
 ### Zone Lockdown
 
@@ -148,7 +150,7 @@ samples do; `singapore` works for reads).
 ### Put the CDN domains behind WAF first
 
 The console's "Add website" for CDN domains is this one call — there is no
-other onboarding API. Billing impact: confirm with the user first.
+other onboarding API. It is billed: name it in the approval summary.
 
 ```bash
 bpctl call waf CreateVolcWafServicesByBytePlusCDN --region byteplus-global --body '{

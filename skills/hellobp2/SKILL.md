@@ -144,7 +144,7 @@ authenticate, the probe output names the causes it ruled in or out.
 
 ## Finding the right action
 
-`bpctl catalog <service>` lists every documented action — 135 CDN (including
+`bpctl catalog <service>` lists every documented action — 160 CDN (including
 Edge Functions, Edge KV, log delivery, shared config), 49 WAF, 30 DNS, 23 GTM —
 each marked `read`, `write` or `destructive`, with its doc URL in `--json`:
 
@@ -343,9 +343,11 @@ than guessing — each service's `doc` URL is in `bpctl services --json`.
 
 Use the **`hellobp2-migrate`** skill. It is the complete procedure for moving a
 zone's configuration 1:1 — extract the zone, plan and report coverage, execute
-and validate, certificates, and WAF rules — carried out with `bpctl cf` and
-`bpctl call`. DNS stays on Cloudflare unless the user asks otherwise. Its certificate
-and WAF stages also work on their own, outside a migration.
+and validate, certificates, and WAF rules. You read the zone with `bpctl cf` and
+write a plan; `bpctl migrate apply` runs the whole plan with one approval, and
+`bpctl migrate report` draws `report.html`. DNS stays on Cloudflare unless the
+user asks otherwise. Its certificate and WAF stages also work on their own,
+outside a migration.
 
 Never claim a zone is migrated because some API calls succeeded: say what was
 created, what wasn't, and what is left to do.

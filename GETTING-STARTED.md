@@ -9,7 +9,7 @@ minutes. Work down it in order; each section assumes the one before it passed.
 | | |
 |---|---|
 | **Install** | [§2](#2-install) — one command, any agent |
-| **Prove the code is sound** | [§4](#4-run-the-test-suite) — 77 tests, no credentials needed |
+| **Prove the code is sound** | [§4](#4-run-the-test-suite) — 203 tests, no credentials needed |
 | **Prove your account works** | [§5](#5-validate-against-your-byteplus-account) — the validation ladder |
 | **Actually use it** | [§6](#6-how-you-actually-use-it) — the part that surprises people |
 | **When it breaks** | [§9](#9-troubleshooting) |
@@ -58,7 +58,7 @@ doing the work.
 **V2 covers everything V1 did.** Signing and the API callers are code. The
 migration itself — extraction, planning, execution, validation, certificates,
 cutover and WAF rules — is a set of playbooks your agent carries out. `bpctl catalog`
-lists all 242 documented actions, and `bpctl mcp` serves the same tools to MCP
+lists all 267 actions, and `bpctl mcp` serves the same tools to MCP
 clients such as Doubao Work (see `DOUBAO.md`).
 
 ---
@@ -138,7 +138,7 @@ removes the symlinks; it never touches your checkout.
 bpctl --version
 ```
 
-Expected: `bpctl 2.2.0`
+Expected: `bpctl 2.3.0`
 
 If you get `command not found`, `~/.local/bin` is not on your PATH — the
 installer prints the exact line to add. You can bypass PATH entirely at any
@@ -162,7 +162,22 @@ existing session will not show them.
 
 ## 3. Credentials
 
-Resolved in this order, first hit wins per field:
+**The quick way — one command, in your own terminal:**
+
+```bash
+bpctl setup acme
+```
+
+It asks for the BytePlus Access Key ID and Secret Access Key and a Cloudflare
+API token, all typed hidden, saves them on this machine only (`~/.hellobp/acme.json`,
+readable only by you; the token in the macOS Keychain), and checks both
+read-only: BytePlus signing, which BytePlus features are switched off on the
+account, and which Cloudflare zones the token can migrate. From then on the
+account is just its name: `/hellobp2:migrate example.com acme`. An agent can
+re-run the checks with `bpctl setup --check acme`, but only you can enter keys.
+
+The rest of this section is how credentials resolve underneath, for scripts and
+other setups. Resolved in this order, first hit wins per field:
 
 ```
 explicit flag  →  BYTEPLUS_* env var  →  ~/.byteplus/config  →  ./bpctl.json
@@ -182,16 +197,10 @@ Taiwan accounts need `BYTEPLUS_REGION=ap-southeast-3`.
 
 ### Cloudflare
 
-Migrations also need a Cloudflare API token:
-
-```bash
-mkdir -p ~/.cloudflare && chmod 700 ~/.cloudflare
-printf '{"api_token":"YOUR_TOKEN"}\n' > ~/.cloudflare/config && chmod 600 ~/.cloudflare/config
-```
-
-`CLOUDFLARE_API_TOKEN` in the environment works too. If you use several tokens,
-save each under a name instead — `bpctl cf-token add <name>` in a terminal — and
-pick one with `--cf-profile <name>` (see CREDENTIALS.md). Extraction needs Zone:Read,
+Migrations also need a Cloudflare API token. `bpctl setup` saves it under the
+account's name; to save more, `bpctl cf-token add <name>` in a terminal, and
+pick one with `--cf-profile <name>` (see CREDENTIALS.md).
+`CLOUDFLARE_API_TOKEN` in the environment works too. Extraction needs Zone:Read,
 Zone Settings:Read, DNS:Read, Page Rules:Read, Firewall Services:Read and Zone
 WAF:Read. Add DNS:Edit to publish certificate validation records.
 
@@ -349,18 +358,23 @@ So there is no "step 1 of 7" to follow. Instead:
 
 ### Migrating a zone
 
-Ask in plain language — *"Migrate example.com from Cloudflare to BytePlus"* —
-with both credentials in place. The agent works through six stages and keeps each
-stage's output in `migration/<zone>/` so you can review it:
+In Claude Code, `/hellobp2:assess example.com acme` to look first (creates
+nothing), then `/hellobp2:migrate example.com acme`. Any other agent: *"Use
+HelloBP to migrate example.com to BytePlus with account acme."*
 
-| # | Stage | What you see |
+It runs straight through, with two checkpoints:
+
+| | What happens | You |
 |---|---|---|
-| 1 | Extract | what the zone uses, and any token permission gaps |
-| 2 | Plan | a coverage report: auto / approximate / manual / unsupported — **the agent stops here for your review** |
-| 3 | Execute | dry-run payloads first; a live run only after you agree. Approximate items are approved separately |
-| 4 | Certificates | orders, DNS validation, deployment |
-| 5 | Cutover | **off by default** — the migration moves configuration only and DNS stays on Cloudflare. Only if you ask |
-| 6 | WAF | IP allow/block rules, with every skipped rule explained |
+| 1 | `bpctl setup --check acme`: keys, feature flags, token permissions | run `bpctl setup acme` if it isn't ready |
+| 2 | reads the zone, plans every feature, writes `migration/<zone>/plan/`, previews every change, opens `report.html` | — |
+| 3 | one summary: what will be created, what is approximate, what won't move, anything billed | **one yes** |
+| 4 | `bpctl migrate apply … --live`: policies, domains, certificates (it waits for them), Rules Engine, WAF — every object read back, BytePlus storage faults corrected, resumable | Claude Code's approval prompt, once |
+| 5 | `report.html` and `report.md`: migrated, approximate, not migrated and why | read it |
+
+DNS stays on Cloudflare: nothing switches traffic. `/hellobp2:status`,
+`/hellobp2:verify`, `/hellobp2:edge-test` and `/hellobp2:teardown` cover the
+rest (README, "More commands").
 
 Certificates and WAF rules also work on their own — *"Issue a wildcard
 certificate for example.com and deploy it"*, *"Move our Cloudflare IP block list

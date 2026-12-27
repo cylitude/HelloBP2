@@ -173,7 +173,7 @@ def test_every_service_has_a_catalog_and_every_entry_classifies():
         assert len(rows) == data["count"]
         assert {r["kind"] for r in rows} <= {"read", "write", "destructive"}
         counts[key] = len(rows)
-    assert counts == {"cdn": 135, "waf": 49, "dns": 30, "gtm": 23, "certificate": 5}
+    assert counts == {"cdn": 160, "waf": 49, "dns": 30, "gtm": 23, "certificate": 5}
 
 
 def test_no_catalogued_read_verb_is_executed_as_a_write_or_vice_versa():

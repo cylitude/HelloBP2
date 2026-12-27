@@ -97,6 +97,7 @@ Read or Grep when planning. Values copied by hand get mangled, and long ones
 | Snippets | `GET /zones/<id>/snippets` | name, enabled |
 | Logpush jobs | `GET /zones/<id>/logpush/jobs` | name, dataset, destination **with the query string removed** |
 | Page Shield | `GET /zones/<id>/page_shield/settings` | enabled |
+| URL normalization | `GET /zones/<id>/url_normalization` | type, scope |
 | Spectrum apps | `GET /zones/<id>/spectrum/apps` | protocol, dns.name, origin_port |
 | Zaraz | `GET /zones/<id>/zaraz/v1/config` | tool names and enabled flags |
 | Access apps | `GET /zones/<id>/access/apps` | name, domain, type |

@@ -171,8 +171,11 @@ is issued.
 ### Remove the validation records
 
 Once issued, the `_acme-challenge` TXT records have done their job — a renewal
-gets a new value. Offer to delete the ones **this stage created** (the ids in
-`certs.json`; never a record that existed before), with the user's yes:
+gets a new value. In a migration they are left in place and listed in the
+report as a follow-up; delete them only when the user asks, and only the ones
+**this migration created** (the `result.id` of its Cloudflare steps; never a
+record that existed before). As a plan, that is a `cleanup/` folder with
+`DELETE` steps run with `--allow-destructive` (plan-format.md); by hand:
 
 ```bash
 bpctl cf delete /zones/<zone_id>/dns_records/<record_id>             # Cloudflare

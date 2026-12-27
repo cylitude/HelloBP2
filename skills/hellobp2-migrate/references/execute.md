@@ -1,16 +1,17 @@
 # Stage 3 — Execute, then validate
 
-Creates real resources. Run the whole sequence as a dry run first, show the user
-every payload, and only then repeat it with `--live` after they agree.
+Creates real resources. **In a migration, don't send these calls yourself:**
+each one is a step in `plan/steps.json` ([plan-format.md](plan-format.md) has a
+template for every call below), and the single `bpctl migrate apply --live`
+runs them after the user's one approval. This page is the source for the
+payload shapes and the order.
 
-Keep payloads in files and send them with `--body-file` — they are too large to
-pass inline, and a file is what the user reviewed:
+For a standalone change outside a migration, keep the payload in a file, preview
+it, and send it with `--live` once the user agrees:
 
 ```bash
-bpctl call cdn CreateServiceTemplate --body-file migration/example.com/payloads/policy-example-com.json
+bpctl call cdn CreateServiceTemplate --body-file migration/example.com/plan/payloads/003-policy-www.json
 ```
-
-Record every response in `migration/<zone>/run.json`.
 
 > **Where these shapes come from.** Every payload below was checked field by
 > field against BytePlus's official Go SDK CDN model
@@ -45,9 +46,8 @@ Record every response in `migration/<zone>/run.json`.
 ```
 
 Steps 6–8 are the **Approximate** items from the plan (mapping.md section 6).
-Show them as their own list — each with the Cloudflare rule, the Rules Engine
-rule and what differs — and get the user's approval for that list separately
-from steps 1–5. Build the `Rule` string as plain JSON — the shape is in the
+List them in the approval summary, one line each — the Cloudflare rule, the
+Rules Engine rule, and what differs — so the user can leave any out. Build the `Rule` string as plain JSON — the shape is in the
 `hellobp2` skill's `rule-engine.md`; no package is needed. Step 8 replaces the
 domain's whole binding, so re-send everything it already has (checked live).
 

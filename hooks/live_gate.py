@@ -37,9 +37,36 @@ def command_of(raw: str) -> str:
     return raw
 
 
+MIGRATE_APPLY = re.compile(r"\bmigrate\s+apply\s+(\S+)")
+
+
+def plan_summary(folder: str) -> str:
+    """'N writes (M deletes)' for a migration plan, or '' if it can't be read.
+    Only reads the plan file; never fails the hook."""
+    try:
+        from pathlib import Path
+        path = Path(folder.strip("'\"")).expanduser() / "plan" / "steps.json"
+        steps = json.loads(path.read_text(encoding="utf-8")).get("steps") or []
+        writes = [s for s in steps if s.get("kind", "byteplus") != "wait"
+                  and not re.match(r"(Describe|List|Query|Get|Check)", s.get("action") or "")
+                  and (s.get("method") or "POST").upper() not in ("GET", "HEAD")]
+        deletes = [s for s in writes if re.search(r"Delete|^Stop|^Disable|Un[Bb]ind", s.get("action") or "")
+                   or (s.get("method") or "").upper() == "DELETE"]
+        zone = json.loads(path.read_text(encoding="utf-8")).get("zone") or folder
+        return f"{zone}: {len(writes)} changes" + (f", including {len(deletes)} deletes" if deletes else "")
+    except Exception:  # noqa: BLE001 — a hook must never crash
+        return ""
+
+
 def reason_for(command: str):
     if not BPCTL.search(command):
         return None
+    apply = MIGRATE_APPLY.search(command)
+    if apply and LIVE.search(command):
+        detail = plan_summary(apply.group(1))
+        return ("HelloBP: this runs the whole migration plan for real"
+                + (f" ({detail})" if detail else "")
+                + ". It is the one approval for the migration: check the preview and report.html first.")
     if LIVE.search(command):
         return ("HelloBP: this command uses --live, so it changes a real "
                 "BytePlus or Cloudflare account. Check the preview before you approve.")

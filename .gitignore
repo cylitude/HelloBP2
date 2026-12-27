@@ -27,3 +27,6 @@ verified.json
 .vscode/
 *.swp
 *.swo
+
+# Built zips (make-zip.sh)
+dist/

@@ -9,31 +9,30 @@ description: >
   a site, zone or workload off Cloudflare, asks what a Cloudflare feature maps to
   on BytePlus, or needs certificates issued or WAF rules migrated.
 argument-hint: "[cloudflare zone domain]"
-allowed-tools: Bash(bpctl *) Bash(python3 /*scripts/bpctl.py *) Read Grep Glob WebFetch Write(migration/**) Edit(migration/**)
+allowed-tools: Bash(bpctl *) Bash(python3 /*scripts/bpctl.py *) Bash(open migration/*) Bash(xdg-open migration/*) Read Grep Glob WebFetch Write(migration/**) Edit(migration/**)
 ---
 
 # Cloudflare → BytePlus migration
 
-There is no migration program. **You carry out the migration** with two
-primitives from the `hellobp2` skill, and this skill is the procedure:
+**You** map the zone; **bpctl** runs and reports it. Your primitives, from the
+`hellobp2` skill:
 
 ```bash
-bpctl cf <method> <path>                  # Cloudflare API v4 — the token never touches the command line
-bpctl call <service> <Action>             # any BytePlus API action, correctly signed
-bpctl call <service> <ListAction> --all   # every page of a list
+bpctl cf <method> <path>                    # Cloudflare API v4; the token never touches the command line
+bpctl call <service> <Action>               # any BytePlus API action, correctly signed (reads)
+bpctl migrate apply  migration/<zone>       # preview the plan you wrote; --live runs it
+bpctl migrate report migration/<zone>       # report.html + report.md
 ```
 
-**Through MCP** (Doubao Work, Claude Desktop, Cursor) the same primitives are
-`cloudflare_call {method, path}`, `byteplus_call {service, action, body}` and
-`byteplus_call {…, all_pages: true}`; read each stage's reference with
-`hellobp_reference {topic: "migrate-extract"}` and so on. Every write there
-takes two calls — a preview, then the same call with `confirm_token` — and the
-token may only be used after the user explicitly approves that exact request.
-Batch approvals per stage are fine (show the whole stage's payloads, get one
-yes for that list), but never carry one stage's approval into the next.
+A migration runs **straight through with two checkpoints**: the credentials
+are ready, and the user approves the plan once. Don't stop between stages to ask
+questions the defaults below already answer.
 
-Each stage names the calls to make, the payloads to send, and the rules for
-deciding what carries across. Load a stage's reference when you reach it.
+**Through MCP** (Doubao Work, Claude Desktop, Cursor) there is no plan runner
+yet: the primitives are `cloudflare_call`, `byteplus_call` and
+`hellobp_reference {topic: "migrate-…"}`, and every write takes a preview and a
+`confirm_token` used only after the user approves that exact request. Approve a
+whole stage's payloads at once, never carry one stage's approval into the next.
 
 ## Scope: configuration, not DNS
 
@@ -46,90 +45,135 @@ of it:
 - Don't switch traffic or tell the user which CNAMEs to change. The migration
   ends when the configuration is on BytePlus and validated.
 - Cloudflare DNS is still written to for one thing: certificate validation
-  records (stage 4).
+  records.
 
 Run the cutover stage, or move records to BytePlus DNS, only when the user
 explicitly asks for that.
 
-## Before you start
+## Two modes
 
-1. `bpctl whoami` — BytePlus keys present, Cloudflare token present. If the user
-   has several saved Cloudflare tokens, run `bpctl cf-token which <zone>` and use
-   that `--cf-profile` on every `bpctl cf` call in this migration (MCP:
-   `cloudflare_profiles {zone}`, then `profile` on each `cloudflare_call`). Record
-   the profile name — never the token — in `inventory.json`.
+| Mode | Asked as | Ends |
+|---|---|---|
+| **migrate** | "migrate example.com", `/hellobp2:migrate` | with everything created, validated and reported |
+| **assess** | "assess", "what would migrate", `/hellobp2:assess` | at the report: nothing is created |
 
-   **One token carries the whole migration**, so check it covers every stage
-   before you start: **Read** on everything stage 1 reads (extract.md lists
-   them) plus **DNS:Edit** — the certificate stage publishes validation records.
-   Nothing else needs Edit. A read-only
-   token gets through stages 1–2 and then fails at stage 4; say so up front
-   rather than there. If the user prefers separate tokens, save them under two
-   names and say which stage uses which.
-2. `bpctl probe --save` once per BytePlus account.
-3. **Read the account's feature flags:** `bpctl call cdn DescribeCdnWhitelist`
-   (read-only). Several policy fields, Rules Engine regex and Edge Functions
-   are switched on per account; a field the account lacks refuses the **whole**
-   policy. Save the flags in `inventory.json` (`byteplus.feature_flags`) and plan
-   around every `false` one — the field-to-flag table is in the `hellobp2`
-   skill's gotchas ("Feature flags"). Tell the user which flags to ask BytePlus
-   for; until then those items are Manual.
-4. Create `migration/<zone>/` (with no filesystem, keep these as clearly
-   labelled blocks in the conversation instead). Every stage writes its result there —
-   `inventory.json`, `plan.json`, `run.json`, `certs.json` — so each step can
-   be reviewed, and a stopped migration can be resumed.
+## The run
 
-Nothing reaches BytePlus or Cloudflare without `--live`. Run every write stage as
-a dry run first, show the user the exact payloads, and get a clear yes before
-repeating it live.
+### Checkpoint 1 — credentials
 
-## Stages
+The user names an **account**: the name they gave `bpctl setup`. It means
+`--config ~/.hellobp/<account>.json` on every `bpctl call` and `bpctl migrate`,
+and `--cf-profile <account>` on every `bpctl cf` (if no Cloudflare profile has
+that name, `bpctl cf-token which <zone>` finds the one that can see the zone).
 
-| # | Stage | Touches | Reference |
-|---|---|---|---|
-| 1 | Extract the zone | Cloudflare — reads only | [extract.md](references/extract.md) |
-| 2 | Plan and report coverage | nothing — local files | [mapping.md](references/mapping.md) |
-| 3 | Execute, then validate | BytePlus CDN — creates policies and domains | [execute.md](references/execute.md) |
-| 4 | Certificates | Certificate Service, CDN, Cloudflare or BytePlus DNS | [ssl.md](references/ssl.md) |
-| 5 | DNS cutover — **only when the user asks**; out of scope by default | Cloudflare DNS — moves real traffic | [cutover.md](references/cutover.md) |
-| 6 | WAF rules — IP lists, countries, custom rules, rate limits, challenges | Cloudflare firewall, BytePlus WAF or CDN | [waf.md](references/waf.md) |
+```bash
+bpctl setup --check <account> [--cf-profile <profile>]
+```
 
-The default run is stages 1–4 and 6. **A host isn't migrated without its
-certificate:** a BytePlus domain with HTTPS off doesn't match a Cloudflare host
-that served HTTPS. Stages 4 and 6 also stand alone — run either without a full
-migration.
+Read-only. It checks the BytePlus keys and signing, lists the account's feature
+flags that are off, and shows which zones the Cloudflare token can read and
+whether it can edit their DNS. **If it isn't ready, stop** and tell the user to
+run `bpctl setup <account>` in their own terminal — it asks for the keys there,
+hidden. Never ask for a key or token in the chat.
 
-**Stop after stage 2** and walk the user through the coverage report. It is the
-last point at which nothing has been created.
+Save its `flags_off` in `inventory.json` (`byteplus.feature_flags`): every
+feature gated by a flag that is off is planned as not migrated
+(`reason: flag_off`), never sent (the field-to-flag table is in the `hellobp2`
+skill's gotchas, "Feature flags").
+
+### Then, without stopping
+
+1. **Extract** the zone: [extract.md](references/extract.md). Reads only →
+   `migration/<zone>/inventory.json`.
+2. **Plan** every feature: [mapping.md](references/mapping.md), with the stage
+   references for payload shapes: [execute.md](references/execute.md) (policies
+   and domains), [ssl.md](references/ssl.md) (certificates), [waf.md](references/waf.md)
+   (security rules). Write `plan/steps.json`, `plan/payloads/` and
+   `plan/report.json` exactly as [plan-format.md](references/plan-format.md)
+   describes. Every write goes in `steps.json`; don't send any of them yourself.
+3. **Preview**: `bpctl migrate apply migration/<zone> --config …`. It checks the
+   plan and dry-runs every write. Fix what it reports and preview again until
+   `"ok": true`.
+4. **Report**: `bpctl migrate report migration/<zone>`, then open
+   `report.html` for the user (`open` on macOS, `xdg-open` on Linux).
+
+These questions have defaults; use them rather than asking:
+
+| Decision | Default |
+|---|---|
+| Approximate items | included — they never widen access; listed in the approval |
+| Which hosts share a policy | identical effective config shares; any difference → its own policy |
+| WAF | included when the account has WAF (`ListDomain`); onboarding is billed, so say so in the approval |
+| Workers / Pages hosts | not migrated, `out_of_scope`, unless the user named them |
+| A name already on BytePlus | skipped and reported, never re-added |
+| Edge Functions | only if `OverseaFunction` (or the domain's flag) is on |
+| Validation TXT records | left in place; listed in the report as a follow-up |
+| DNS cutover | never |
+
+### Checkpoint 2 — one approval
+
+In **assess** mode, stop here: summarize the report and point to `report.html`.
+
+In **migrate** mode, give the user one short summary and ask once:
+
+- how many hosts, policies, certificates and WAF rules will be created, from
+  the preview's `plan.by_action`;
+- the approximate items, one line each;
+- how many items won't migrate, by reason;
+- anything billed (WAF onboarding) and the Cloudflare DNS writes (one
+  validation record per certificate);
+- "Run the migration now?"
+
+### Then, without stopping
+
+5. On a clear yes, run **one** command, in the background (certificate waits take
+   about 20 minutes, longer than a tool call may run):
+
+   ```bash
+   bpctl migrate apply migration/<zone> --config ~/.hellobp/<account>.json --cf-profile <profile> --live
+   ```
+
+   Claude Code shows its approval prompt for it once: that is the approval
+   being recorded. Send nothing else live during the run.
+6. When it finishes it renders the report itself. If it reports problems, read
+   them (`bpctl migrate status migration/<zone>`), fix the plan, preview again,
+   and ask the user once more — naming the fixes — before
+   `--live --retry-failed`. A stopped or interrupted run resumes with the same
+   command; done steps are never sent twice.
+7. Open `report.html` and tell the user, in a few lines: hosts live, approximate,
+   not migrated and the main reasons, and what is theirs to do.
 
 ## Reporting
 
-Every feature the zone uses goes in exactly one bucket, and you report all four:
+Every feature the zone uses goes in exactly one item of `report.json`:
 
-- **Auto** — configured by stage 3, exactly as on Cloudflare.
-- **Approximate** — no exact BytePlus field, so stage 3 builds the closest
-  equivalent (usually a Rules Engine rule). Each one states what differs, and
-  is applied only after the user approves that item. An approximation never
-  widens access or drops a security restriction — those stay **Manual**. See
-  "Approximate" in [mapping.md](references/mapping.md).
-- **Manual** — has a BytePlus equivalent, but needs a person or another stage.
-- **Unsupported** — Cloudflare-only: Waiting Rooms, Spectrum, Zaraz, Page Shield,
-  Cache Reserve, Network Error Logging, Access / Zero Trust, Custom Hostnames,
-  DDoS L7 overrides, Snippets, leaked-credential checks, security.txt (an Edge
-  Function can serve it where the account allows functions), and DNS
-  record types BytePlus cannot host.
+- **migrated** — configured exactly as on Cloudflare.
+- **approximate** — no exact BytePlus field, so the closest equivalent is built
+  (usually a Rules Engine rule). Each states what differs. An approximation
+  never widens access or drops a security restriction; those stay not migrated
+  (`needs_person`). See "Approximate" in [mapping.md](references/mapping.md).
+- **not_migrated**, with a reason:
+  - `no_equivalent`: BytePlus has nothing like it;
+  - `flag_off`: needs a BytePlus feature switched on (name the `flag`, and add it
+    to `account_requests`);
+  - `needs_person`: has an equivalent, but needs a person or a console step;
+  - `cloudflare_only`: Waiting Rooms, Spectrum, Zaraz, Page Shield, Cache
+    Reserve, Network Error Logging, Access / Zero Trust, Custom Hostnames, DDoS
+    L7 overrides, Snippets, leaked-credential checks;
+  - `out_of_scope`: Workers and Pages, unless the user asked;
+  - `not_read`: a section that could not be read — never "none";
+  - `already_there`: the name is already on BytePlus, so this run leaves it
+    as it is (one item per host or object, saying what is there now).
 
-Also list what was **already on BytePlus** and every section that could **not
-be read** — a section that failed to read is not an empty one.
+Put what will break first in what will break first in
+`warnings`: Authenticated Origin Pulls on (the origin refuses BytePlus), Workers
+placeholders as origins. DNS records, Email Routing and DNSSEC go in one line of
+`stays_on_cloudflare`, not as work.
 
-Put what will break on BytePlus first: Authenticated Origin Pulls on (the
-origin refuses BytePlus), Workers placeholders as origins. DNS records, Email
-Routing and DNSSEC stay on Cloudflare and are unaffected — list them in one
-line, not as work.
-
-A migration that drops the manual and unsupported buckets looks successful and
-isn't. **Never tell the user a zone is migrated because API calls succeeded** —
-say what was created, what wasn't, and what is still theirs to do.
+A report that drops the not-migrated items looks successful and isn't. **Never
+tell the user a zone is migrated because API calls succeeded** — the report
+says what was created, what wasn't, and what is still theirs to do, and it
+moves an item whose steps failed live out of "migrated" by itself.
 
 ## Rules that override instinct
 

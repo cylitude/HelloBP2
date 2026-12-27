@@ -1,0 +1,16 @@
+---
+description: See what would migrate from a Cloudflare zone to BytePlus, and what wouldn't and why — creates nothing
+argument-hint: "<zone> <account>"
+---
+
+Assess with the **hellobp2-migrate** skill, in **assess** mode. Arguments:
+`$ARGUMENTS` — the Cloudflare zone, then the HelloBP account name.
+
+Run checkpoint 1, extract, plan and preview exactly as for a migration, then
+`bpctl migrate report migration/<zone>` and stop. Nothing is created on
+BytePlus or Cloudflare: never pass `--live`.
+
+Show the report (`report.html` in `migration/<zone>/`) and summarize it in a
+few lines: hosts in scope, what will migrate 1:1, what is approximate, what
+won't migrate and why, and which BytePlus feature flags to ask for. End by
+saying that `/hellobp2:migrate <zone> <account>` runs it, using this plan.

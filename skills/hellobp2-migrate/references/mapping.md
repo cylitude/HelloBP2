@@ -418,6 +418,29 @@ whole rule is **manual**: Rules Engine, condition recreated.
 | `security_level`, `bic` | WAF bot / CC protection |
 | `rocket_loader`, `email_obfuscation`, `automatic_https_rewrites`, `opportunistic_encryption`, `server_side_excludes`, `fonts`, `disable_zaraz`, `disable_rum`, `polish`, `mirage` | unsupported — no equivalent |
 
+### More policy fields that close gaps
+
+BytePlus's full domain-config reference (`DescribeCdnConfig`) has fields that
+match Cloudflare features this guide otherwise calls gaps. Rows marked
+**documented** come from that reference and haven't been accepted live yet:
+include them, then check the readback, and fall back to the older mapping if
+BytePlus rejects or drops them.
+
+| Cloudflare | BytePlus policy field | Notes |
+|---|---|---|
+| Custom rule that only blocks HTTP methods, host-wide (`http.request.method in {"PUT" "DELETE"}` → block, no other condition) | `MethodDeniedRule: {"Switch": true, "Methods": "put,delete"}` — lower case, comma-separated; `get post delete put head patch connect options` | **documented**, 1:1. With any other condition it stays a WAF rule |
+| Cache rule `status_code_ttl` (e.g. cache 404 for 60 s) | `NegativeCache: [{"Condition": {"ConditionRule": [{"Object": "directory", "Operator": "match", "Type": "url", "Value": "/"}]}, "NegativeCacheRule": {"Action": "cache", "StatusCode": "404", "Ttl": 60, "IgnoreCase": true}}]` — `StatusCode` one code, or `4xx` / `5xx`; condition `filetype`, `directory` or `path` | **documented**, 1:1 when the rule's scope is one of those three |
+| URL normalization (`GET /zones/<id>/url_normalization`) with `scope: "both"` (the normalized URL also goes to the origin) | `UrlNormalize: {"Switch": true, "NormalizeObject": ["dot_segments", "back_slashes", "successive_slashes"]}` | **documented**, Approximate: Cloudflare's own normalization also decodes percent-encoding. `scope: "incoming"` (the default) changes only what rules see, so leave `UrlNormalize` off |
+| Custom error rule / custom error page that sends visitors to a page | `CustomErrorPage: {"Switch": true, "ErrorPageRule": [{"StatusCode": "5xx", "ErrorPageAction": {"Action": "redirect", "RedirectCode": "302", "RedirectUrl": "https://…"}}]}` | **documented**, Approximate: BytePlus redirects to the page; Cloudflare serves it in place. Page content served inline from the rule stays `needs_person` |
+| URI rewrite of the query string alone (`uri.query`) | `OriginArg` rules: `include`, `exclude`, `includePart` / `excludePart` (`"a;b"`), `addPart` / `set` (`"k=v;k2=v2"`), per `filetype` / `directory` / `path` / `regex` | **documented**; replaces the Rules Engine route for static query rewrites. A dynamic query (from a field) stays Rules Engine |
+| WAF rule on the `Origin` header (allow or block listed sites) | `OriginAccessRule: {"Switch": true, "RuleType": "allow"|"deny", "Origins": [...], "AllowEmpty": true, "IgnoreCase": true}` | **documented**, 1:1 for a plain host-wide list |
+| Origin redirects (Cloudflare passes an origin's 3xx to the visitor) | `FollowRedirect` stays **off** — BytePlus's default, read back on new domains | nothing to set; never turn it on in a migration |
+
+No Cloudflare counterpart — leave these off: `OriginRetry`, `PageOptimization`
+(Auto Minify was retired), `IpFreqLimit`, `IpSpeedLimit`, `BandwidthLimit`,
+`DownloadSpeedLimit`, `MultiRange`, `VideoDrag`, `VideoPreview`, `RewriteHLS`,
+`SignedUrlAuth`, `RemoteAuth`, `ProxyProtocol`, `HeaderLogging`.
+
 ### Origin timeout and server-sent events
 
 | Cloudflare | BytePlus |
@@ -508,7 +531,7 @@ the fields it uses:
 | Source | Treatment |
 |---|---|
 | `ua_rules` with `mode: block`, not paused | **auto** — added to every policy's `UaAccessRule` deny list (exact string; these rules are zone-wide) |
-| `ua_rules` with a challenge mode | **manual** — WAF bot rules. Not mapped to a CDN deny: that would block visitors Cloudflare only challenged |
+| `ua_rules` with a challenge mode | **Approximate** — a WAF bot rule per proxied host, `request.header.ua` (`ObjType 6`, `Opretar 2` equals), `Action` `js` or `captcha` (waf.md). Never a CDN deny: that would block visitors Cloudflare only challenged. Needs the domain in WAF |
 | `lockdowns` (Zone Lockdown — URLs open only to listed IPs) | **manual** — WAF: an `Allow` ACL for the IPs plus a `Block` ACL on the same URL. **Never** a CDN allow list: it would lock out every other path |
 
 ### Zone-wide cache settings → every delivery policy
@@ -591,11 +614,11 @@ harm:
   ends every WAF check, so an allowed range or country that contains a blocked
   IP or ASN lets it through — carve it out (waf.md). If it can't be carved out,
   the allow item is **Manual**.
-- **Approximations wait for their own approval.** The execute stage lists them
-  separately from the Auto payloads; the user approves each one, or all of
-  them as one reviewed list. An approval for the Auto payloads doesn't cover
-  them.
-- If the user declines an approximation, it moves to **Manual** in the report.
+- **Approximations are named in the one approval.** The approval summary lists
+  them separately from the exact items, one line each with what differs, so the
+  user can leave any out.
+- If the user leaves one out, drop its steps and mark it `not_migrated`
+  (`needs_person`) in the report.
 
 **Manual** — has a BytePlus equivalent, needs a person or another stage:
 
@@ -603,7 +626,6 @@ harm:
 |---|---|
 | allow and skip rules | WAF stage for IP allow-lists |
 | geo rules that aren't a plain country deny (country allow, challenge-only, combined with other fields), or a country deny the customer wants in WAF | WAF `CreateAclRule` with `IpAddType: 4` and `IpLocationCountry` (waf.md — a country **allow** must not cover blocked IPs), or `UpdateAreaBlockRule {Host, Action: "block", Location: [...]}`. A plain country deny is **auto** — CDN `AreaAccessRule` (section 4). Codes come from `GetAreaBlockInfo` → `OverSeaAreaInfoList[].AreaCode` (ISO-style, e.g. `"ES"`): check every Cloudflare country code is listed there and report any that are not. Needs the domain in WAF first (`CreateVolcWafServicesByBytePlusCDN`) |
-| challenge rules (IP access rules, User-Agent rules) | WAF bot / ACL rules — no CDN equivalent |
 | console settings | `plan.manual_console_config` |
 | rules the Rules Engine or WAF can't express, and approximations the user declined | per feature — say why |
 | Zone Lockdown | WAF Allow + Block ACLs on the URL |
@@ -655,6 +677,12 @@ Put these at the top of the report when they apply:
   must change before BytePlus can serve the host.
 - **Workers placeholders as origins** (`cf_worker`) — there is no origin
   behind them for BytePlus to fetch.
+- **An origin firewall that admits only Cloudflare's IPs** will refuse BytePlus.
+  Say so whenever the zone's hosts have real origins: the origin's allow-list
+  must add BytePlus's back-to-origin addresses first. `DescribeCdnUpperIp
+  {Domain, IpVersion: "ipv4"}` lists them, but only once BytePlus enables it for
+  the account (`AccessDenied.WhitelistUnauthorized` otherwise) — then add it to
+  `account_requests`.
 - Only if the user asked to move DNS: Email Routing stops once MX leaves
   Cloudflare, and HTTPS/SVCB and over-long TXT records can't be created.
 

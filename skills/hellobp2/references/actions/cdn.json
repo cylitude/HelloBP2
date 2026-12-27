@@ -2,7 +2,7 @@
  "service": "cdn",
  "source": "https://docs.byteplus.com/en/docs/byteplus-cdn/learning_path_api_en",
  "scraped": "2026-12-21",
- "count": 135,
+ "count": 160,
  "actions": [
   {
    "name": "AddCdnDomain",
@@ -678,6 +678,131 @@
    "name": "DescribeBillingDetail",
    "section": "Billing",
    "doc": "https://docs.byteplus.com/en/docs/byteplus-cdn/DescribeBillingDetail_cn"
+  },
+  {
+   "name": "AddCdnCertificate",
+   "section": "Certificates (from the official SDK; not in the scraped docs)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "CreateUsageReport",
+   "section": "Reports (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DeleteUsageReport",
+   "section": "Reports (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "ListUsageReports",
+   "section": "Reports (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DeleteResourceTags",
+   "section": "Tags (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeAccountingData",
+   "section": "Billing data (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeAccountingSummary",
+   "section": "Billing data (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeCdnData",
+   "section": "Statistics (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeCdnDataDetail",
+   "section": "Statistics (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeCdnOriginData",
+   "section": "Statistics (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeDistrictIspData",
+   "section": "Statistics (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeEdgeNrtDataSummary",
+   "section": "Statistics (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeEdgeStatisticalData",
+   "section": "Statistics (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeEdgeTopNrtData",
+   "section": "Statistics (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeEdgeTopStatisticalData",
+   "section": "Statistics (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeEdgeTopStatusCode",
+   "section": "Statistics (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeOriginNrtDataSummary",
+   "section": "Statistics (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeOriginTopNrtData",
+   "section": "Statistics (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeOriginTopStatusCode",
+   "section": "Statistics (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeCdnUpperIp",
+   "section": "Back-to-origin IPs (SDK; account must be allow-listed by BytePlus)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeIPInfo",
+   "section": "Tools: is an IP a BytePlus edge (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeIPListInfo",
+   "section": "Tools: are these IPs BytePlus edges (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "DescribeContentBlockTasks",
+   "section": "Content blocking (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "SubmitBlockTask",
+   "section": "Content blocking (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
+  },
+  {
+   "name": "SubmitUnblockTask",
+   "section": "Content blocking (SDK)",
+   "doc": "https://github.com/byteplus-sdk/byteplus-sdk-golang/blob/main/service/cdn/model.go"
   }
  ]
 }

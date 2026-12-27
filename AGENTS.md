@@ -32,7 +32,7 @@ Otherwise call the script directly — it needs no installation:
 python3 <repo>/skills/hellobp2/scripts/bpctl.py --version
 ```
 
-Expected: `bpctl 2.2.0`. Resolve the path once and reuse it; your working
+Expected: `bpctl 2.3.0`. Resolve the path once and reuse it; your working
 directory is usually the user's project, not this repo.
 
 ## Credentials
@@ -253,28 +253,33 @@ Bundled alongside this file:
 | Stage 4: certificates | `skills/hellobp2-migrate/references/ssl.md` |
 | Stage 5: DNS cutover | `skills/hellobp2-migrate/references/cutover.md` |
 | Stage 6: WAF IP rules | `skills/hellobp2-migrate/references/waf.md` |
+| The plan files `bpctl migrate` runs | `skills/hellobp2-migrate/references/plan-format.md` |
 
 When a payload's exact field names are unclear, fetch the official docs rather
 than guessing — each service's `doc` URL is in `bpctl services --json`.
 
 ## Migrating from Cloudflare
 
-There is no migration program. **You carry the migration out** with `bpctl cf`
-and `bpctl call`, following the playbooks in `skills/hellobp2-migrate/`:
+When the user asks to migrate a zone (*"Use HelloBP to migrate example.com to
+BytePlus with account acme"*), follow `skills/hellobp2-migrate/SKILL.md`, "The
+run". In short — two checkpoints, and no questions in between that its defaults
+answer:
 
-| # | Stage | Playbook |
-|---|---|---|
-| 1 | Extract the zone — reads only | `references/extract.md` |
-| 2 | Plan and report coverage | `references/mapping.md` |
-| 3 | Execute, then validate | `references/execute.md` |
-| 4 | Certificates | `references/ssl.md` |
-| 5 | DNS cutover | `references/cutover.md` |
-| 6 | WAF IP rules | `references/waf.md` |
+1. `bpctl setup --check <account>` — if it isn't ready, the user runs
+   `bpctl setup <account>` in their own terminal. Never ask for keys in chat.
+2. Read the zone with `bpctl cf`, map every feature, and write
+   `migration/<zone>/plan/steps.json`, `plan/payloads/` and `plan/report.json`
+   (`skills/hellobp2-migrate/references/plan-format.md`).
+3. `bpctl migrate apply migration/<zone> --config ~/.hellobp/<account>.json` —
+   previews every write; fix until `"ok": true`.
+4. `bpctl migrate report migration/<zone>` → `report.html`, `report.md`.
+5. One summary, one question: "Run the migration now?"
+6. On yes, one command: the same `bpctl migrate apply … --live`. It runs the
+   whole plan with readbacks and resumes if interrupted; it writes the final
+   report itself.
 
-Read `skills/hellobp2-migrate/SKILL.md` first: it holds the order, the reporting
-rules and the rules that override instinct. Certificates come before cutover.
-**Stop after stage 2** and review the coverage report with the user — nothing
-has been created yet.
+Never send a migration's writes one by one with `bpctl call --live`: they
+belong in the plan. For an assessment, stop after step 4.
 
 **Do not claim a Cloudflare zone has been migrated on the basis of a few
 successful API calls.** Say what was created and what was not.

@@ -21,10 +21,14 @@ Commands:
     bpctl cf <method> <path>         call the Cloudflare API
     bpctl catalog <service>          list documented actions for a service
     bpctl mcp                        run as an MCP server over stdio
+    bpctl setup [name]               save and check a customer's keys (you, in a terminal)
+    bpctl migrate apply <dir>        preview, then run (--live) an agent-written plan
+    bpctl migrate status|report <dir>
 
-There are deliberately no workflow commands. Migrations, certificates and WAF
-moves are procedures an agent carries out with `call` and `cf` — the steps live
-in the hellobp2-migrate skill's references, not in code.
+Mapping a Cloudflare zone is the agent's job — the procedure lives in the
+hellobp2-migrate skill. `migrate apply` only runs the plan the agent wrote, so
+a whole zone is one approval instead of hundreds, and `migrate report` draws
+the results page the same way every time.
 """
 
 from __future__ import annotations
@@ -39,10 +43,12 @@ from . import probe as probe_mod
 from .client import BytePlusError, Client, is_write_action, list_all
 from .cloudflare import CloudflareClient, CloudflareError
 from . import cftokens
+from . import migrate as migrate_mod
+from . import report as report_mod
 from .config import account_files, load_cloudflare_credentials, load_credentials, mask, resolve_live
 from .services import SERVICES, resolve, service_table
 
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 
 # The skill directory: .../skills/hellobp2/, two levels above this module
 # (bpctl/ -> scripts/ -> hellobp2/). Reference files are resolved from here.
@@ -574,6 +580,293 @@ def cmd_cf_token(args) -> int:
     return _fail(f"unknown action {action!r}")
 
 
+# ── setup: one guided pass for a new customer ────────────────────────────────
+
+FLAGS_THAT_MATTER = (
+    "OriginPathRewrite", "OriginCertCheck", "ConditionalOrigin", "CacheKey", "OfflineCache",
+    "ServerSentEvent", "Timeout", "CustomizeAccessRule", "RuleEngine", "RuleEngineRegex",
+    "VariableRequestHeader", "VariableResponseHeader", "OverseaFunction",
+)
+# Cloudflare zone permissions the migration needs: read the config, and edit
+# DNS to publish certificate validation records.
+CF_NEEDS = {"#zone:read": "read the zone", "#zone_settings:read": "read zone settings",
+            "#dns_records:read": "read DNS", "#dns_records:edit": "publish certificate validation records"}
+
+
+def account_path(name: str) -> Path:
+    return Path.home() / ".hellobp" / f"{name}.json"
+
+
+def _write_account(path: Path, data: dict) -> None:
+    import os
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(data, indent=2) + "\n")
+    os.chmod(path, 0o600)
+
+
+def readiness(name: str, *, cf_profile: str | None = None, timeout: int = 20) -> dict:
+    """Read-only checks for account <name>: BytePlus signing, feature flags,
+    and what the Cloudflare token can see and do. No secrets in the result."""
+    out = {"account": name, "account_file": str(account_path(name)), "byteplus": {}, "cloudflare": {}}
+    path = account_path(name)
+    if not path.exists():
+        out["byteplus"] = {"ok": False, "error": f"no account file {path}; run `bpctl setup {name}` in a terminal"}
+    else:
+        creds = load_credentials(config_path=str(path))
+        out["byteplus"]["access_key"] = mask(creds.access_key)
+        out["byteplus"]["read_only"] = creds.read_only
+        try:
+            creds.require()
+            report = probe_mod.run(creds, check_params=False, timeout=timeout)
+            report["account"] = probe_mod.account_id(creds)
+            probe_mod.save(report, probe_mod.verified_path(creds))
+            failed = [k for k, v in report["services"].items() if not v["ok"]]
+            out["byteplus"]["signing"] = "ok" if not failed else f"failed for {', '.join(failed)}"
+            out["byteplus"]["ok"] = "cdn" not in failed and "waf" not in failed
+            flags = {}
+            try:
+                body = _client(argparse.Namespace(config=str(path), live=False, timeout=timeout), creds) \
+                    .call("cdn", "DescribeCdnWhitelist").body
+                flags = {w.get("Name"): w.get("Value") for w in (body.get("Result") or {}).get("Whitelist") or []}
+            except BytePlusError as exc:
+                out["byteplus"]["flags_error"] = str(exc).split("\n")[0]
+            out["byteplus"]["flags_off"] = [f for f in FLAGS_THAT_MATTER if f in flags and not flags[f]]
+        except (SystemExit, BytePlusError) as exc:
+            out["byteplus"].update(ok=False, error=str(exc).split("\n")[0])
+
+    profile = cf_profile or name
+    out["cloudflare_profile"] = profile
+    token = cftokens.get_token(profile) if cftokens.info(profile) else None
+    if not token:
+        out["cloudflare"] = {"ok": False, "error": f"no saved Cloudflare token named {profile!r}; run `bpctl setup {name}`"}
+        return out
+    from .config import CloudflareCredentials
+    try:
+        zones = CloudflareClient(CloudflareCredentials(api_token=token), timeout=timeout) \
+            .call("GET", "/zones", params={"per_page": 50}).body.get("result") or []
+    except CloudflareError as exc:
+        out["cloudflare"] = {"ok": False, "error": str(exc).split("\n")[0]}
+        return out
+    rows = []
+    for z in zones:
+        perms = set(z.get("permissions") or [])
+        missing = [why for p, why in CF_NEEDS.items() if perms and p not in perms]
+        rows.append({"zone": z.get("name"), "plan": (z.get("plan") or {}).get("name"),
+                     "ready": not missing, "missing": missing})
+    out["cloudflare"] = {"ok": bool(rows), "zones": rows,
+                         **({} if rows else {"error": "the token can see no zones"})}
+    return out
+
+
+def _print_readiness(r: dict, write) -> None:
+    bp, cf = r["byteplus"], r["cloudflare"]
+    write("\nBytePlus\n")
+    if bp.get("ok"):
+        write(f"  ✓ keys work ({bp.get('access_key')}), signing {bp.get('signing')}\n")
+        if bp.get("read_only"):
+            write("  ! this account is read-only: previews only\n")
+        off = bp.get("flags_off") or []
+        if off:
+            write(f"  ! switched off on this account: {', '.join(off)}\n"
+                  "    Features that need them are reported as 'needs a BytePlus feature switched on'.\n")
+        else:
+            write("  ✓ every feature flag a migration uses is on\n")
+    else:
+        write(f"  ✗ {bp.get('error') or bp.get('signing')}\n")
+    write("\nCloudflare\n")
+    if not cf.get("ok"):
+        write(f"  ✗ {cf.get('error')}\n")
+        return
+    for z in cf["zones"]:
+        if z["ready"]:
+            write(f"  ✓ {z['zone']} ({z.get('plan') or 'plan unknown'})\n")
+        else:
+            write(f"  ! {z['zone']}: token cannot {', '.join(z['missing'])}\n")
+
+
+def cmd_setup(args) -> int:
+    if args.check:
+        name = args.name
+        if not name:
+            return _fail("usage: bpctl setup --check <name>")
+        result = readiness(cftokens.check_name(name), cf_profile=args.cf_profile, timeout=args.timeout or 20)
+        ready = result["byteplus"].get("ok") and result["cloudflare"].get("ok")
+        return _emit({"ok": bool(ready), **result})
+
+    import getpass
+    try:
+        tty = cftokens.require_owner("`bpctl setup`")
+    except cftokens.ProfileError as exc:
+        return _fail(str(exc), hint="An agent can check a saved account with `bpctl setup --check <name>`.")
+    with tty:
+        write = tty.write
+
+        def ask(prompt, default=None):
+            write(prompt + (f" [{default}]" if default else "") + ": ")
+            tty.flush()
+            return (tty.readline().strip() or default or "")
+
+        def secret(prompt):
+            return getpass.getpass(prompt + " (hidden): ", stream=tty).strip()
+
+        write("HelloBP setup: saves one customer's BytePlus keys and Cloudflare token on this Mac,\n"
+              "then checks both. Nothing is sent anywhere except BytePlus and Cloudflare.\n\n")
+        try:
+            name = cftokens.check_name(args.name or ask("Name for this customer or account (e.g. acme)"))
+        except cftokens.ProfileError as exc:
+            write(f"{exc}\n")
+            return 1
+
+        path = account_path(name)
+        keep = path.exists() and ask(f"{path} exists. Keep its BytePlus keys? (y/n)", "y").lower().startswith("y")
+        if not keep:
+            write("\n1/2  BytePlus — console → your name → API Access Keys\n")
+            ak, sk = secret("     Access Key ID"), secret("     Secret Access Key")
+            if not ak or not sk:
+                write("Both keys are needed. Nothing was saved.\n")
+                return 1
+            region = ask("     Region", "singapore")
+            old = json.loads(path.read_text()) if path.exists() else {}
+            _write_account(path, {**{k: v for k, v in old.items() if k == "read_only"},
+                                  "access_key": ak, "secret_key": sk, "region": region})
+            write(f"     Saved to {path} (only you can read it).\n")
+
+        has_token = bool(cftokens.info(name))
+        if not (has_token and ask("\nA Cloudflare token is saved under this name. Keep it? (y/n)", "y").lower().startswith("y")):
+            write("\n2/2  Cloudflare — dash.cloudflare.com → My Profile → API Tokens → Create Token.\n"
+                  "     Give it, for the zones to migrate: Zone Read, Zone Settings Read, DNS Edit,\n"
+                  "     Page Rules Read, Firewall Services Read, Zone WAF Read. Create it under My Profile\n"
+                  "     (a user token): an account token can't read Page Rules. DNS Edit is only used for\n"
+                  "     certificate validation records.\n")
+            token = secret("     Cloudflare API token")
+            ok, zones = _zones_for(token, args.timeout or 20)
+            if not ok:
+                write(f"     Cloudflare rejected that token: {zones}. Nothing was saved.\n")
+                return 1
+            try:
+                cftokens.put(name, token, note=f"saved by bpctl setup for {name}")
+            except cftokens.ProfileError as exc:
+                write(f"     {exc}\n")
+                return 1
+            write(f"     Saved as Cloudflare profile {name!r}.\n")
+
+        write("\nChecking (read-only)…\n")
+        result = readiness(name, timeout=args.timeout or 20)
+        _print_readiness(result, write)
+        ready = result["byteplus"].get("ok") and result["cloudflare"].get("ok")
+        if ready:
+            zone = next((z["zone"] for z in result["cloudflare"]["zones"] if z["ready"]), "<zone>")
+            write("\nReady. Next, tell your agent:\n"
+                  f"  Claude Code:  /hellobp2:migrate {zone} {name}\n"
+                  f"  Other agents: \"Use HelloBP to migrate {zone} to BytePlus with account {name}.\"\n"
+                  f"  Look first, change nothing:  /hellobp2:assess {zone} {name}\n")
+        else:
+            write("\nNot ready yet — fix the ✗ items above, then run `bpctl setup "
+                  f"{name}` again (it keeps what already works).\n")
+        return 0 if ready else 1
+
+
+# ── migrate: run an approved plan ────────────────────────────────────────────
+
+def _migration_root(raw: str) -> Path:
+    root = Path(raw).expanduser().resolve()
+    if not root.is_dir():
+        raise SystemExit(f"{raw!r} is not a folder")
+    return root
+
+
+def cmd_migrate(args) -> int:
+    try:
+        root = _migration_root(args.dir)
+    except SystemExit as exc:
+        return _fail(str(exc))
+
+    if args.step == "report":
+        try:
+            return _emit(report_mod.render(root))
+        except report_mod.ReportError as exc:
+            return _fail(str(exc))
+
+    try:
+        plan = migrate_mod.load_plan(root)
+    except migrate_mod.PlanError as exc:
+        return _fail(str(exc))
+
+    if args.step == "status":
+        live = (root / "run" / "state.json")
+        state = json.loads(live.read_text()) if live.exists() else None
+        if state is None:
+            return _emit({"ok": True, "zone": plan.get("zone"), "live_run": None,
+                          "plan": migrate_mod.preview_summary(plan),
+                          "hint": "not run live yet; `bpctl migrate apply <dir>` previews it"})
+        summary = migrate_mod.summarize(plan, state, live=True)
+        summary["plan_changed_since_run"] = state.get("plan_sha256") != migrate_mod.plan_digest(plan)
+        return _emit(summary)
+
+    # apply and verify
+    live = resolve_live(args.live) and args.step == "apply"
+    summary = migrate_mod.preview_summary(plan)
+    if args.step == "verify":
+        if not (root / "run" / "state.json").exists():
+            return _fail("nothing to verify: this plan has not been run live")
+    elif summary["destructive_steps"] and not args.allow_destructive:
+        return _fail(f"this plan deletes, stops or unbinds things (steps {', '.join(summary['destructive_steps'][:10])}).",
+                     hint="Teardown plans need --allow-destructive, and you to approve it.")
+    digest = migrate_mod.plan_digest(plan)
+    if live:
+        preview = root / "preview" / "state.json"
+        prior = json.loads(preview.read_text()) if preview.exists() else {}
+        if prior.get("plan_sha256") != digest:
+            return _fail("this plan has not been previewed as it is now.",
+                         hint=f"Run `bpctl migrate apply {args.dir}` (no --live) first, check it, then add --live.")
+        bad = [r["id"] for r in prior.get("steps", {}).values() if r.get("status") in ("failed", "skipped")]
+        if bad and not args.only:
+            return _fail(f"the preview had failures (steps {', '.join(bad[:10])}). Fix the plan and preview again.")
+
+    credentials = _credentials(args)
+    if not credentials.complete:
+        return _fail("no BytePlus keys", hint="pass --config ~/.hellobp/<name>.json (bpctl setup writes it)")
+    bp = _client(args, credentials)
+    cf = None
+    if any(s.get("kind") == "cloudflare" or "cloudflare" in (s.get("poll") or {}) for s in plan["steps"]):
+        cf_creds = load_cloudflare_credentials(config_path=args.config,
+                                               profile=args.cf_profile or (plan.get("cloudflare") or {}).get("profile"))
+        if cf_creds.problem:
+            return _fail(cf_creds.problem)
+        cf = CloudflareClient(cf_creds, live=live, timeout=args.timeout or 20)
+
+    only = set(args.only.split(",")) if args.only else None
+
+    def bp_for_region(region):
+        import dataclasses
+        return _client(args, dataclasses.replace(credentials, region=region))
+
+    if args.step == "verify":
+        # Reads only. The runner is pointed at the live run's results so
+        # placeholders resolve to the real ids; its client is not live, so
+        # nothing it could send would be a write.
+        runner = migrate_mod.Runner(root, plan, bp_client=bp, cf_client=cf, live=False, bp_for_region=bp_for_region)
+        runner.live_results(root / "run")
+        return _emit(migrate_mod.verify(runner))
+
+    runner = migrate_mod.Runner(root, plan, bp_client=bp, cf_client=cf, live=live, bp_for_region=bp_for_region)
+    mode = "LIVE" if live else "preview"
+    print(f"{mode}: {plan.get('zone')} — {len(plan['steps'])} steps, {summary['writes']} writes"
+          f"{', ' + str(summary['waits']) + ' waits' if summary['waits'] else ''}", file=sys.stderr, flush=True)
+    result = runner.run(only=only, retry_failed=args.retry_failed)
+    result["plan"] = summary
+    if not live:
+        result["next"] = f"bpctl migrate apply {args.dir} --live" if result["ok"] else "fix the failed steps and preview again"
+    else:
+        try:
+            result["report"] = report_mod.render(root)
+        except report_mod.ReportError as exc:
+            result["report_error"] = str(exc)
+    return _emit(result, code=0 if result["ok"] else 1)
+
+
 def load_catalog(service_key: str) -> dict | None:
     path = SKILL_ROOT / "references" / "actions" / f"{service_key}.json"
     if not path.is_file():
@@ -761,6 +1054,24 @@ def build_parser() -> argparse.ArgumentParser:
                    help="pin one saved Cloudflare token. Unset: the agent may choose among saved profiles")
     p.add_argument("--timeout", type=int, default=30, help="request timeout in seconds")
     p.set_defaults(func=cmd_mcp)
+
+    p = sub.add_parser("setup", parents=[common],
+                       help="save and check one customer's BytePlus keys and Cloudflare token (you, in a terminal)")
+    p.add_argument("name", nargs="?", help="a short name for the customer or account, e.g. acme")
+    p.add_argument("--check", action="store_true",
+                   help="only re-run the read-only checks for a saved account (agents may run this)")
+    p.set_defaults(func=cmd_setup)
+
+    p = sub.add_parser("migrate", parents=[common],
+                       help="run an agent-written migration plan: apply (preview, or --live), status, report")
+    p.add_argument("step", choices=["apply", "status", "verify", "report"])
+    p.add_argument("dir", help="the migration folder, e.g. migration/example.com")
+    p.add_argument("--live", action="store_true", help="apply: run the previewed plan for real")
+    p.add_argument("--only", help="apply: only these step ids, comma-separated")
+    p.add_argument("--retry-failed", action="store_true", help="apply --live: run failed and skipped steps again")
+    p.add_argument("--allow-destructive", action="store_true",
+                   help="apply: allow a plan with deletes, stops or unbinds (teardown)")
+    p.set_defaults(func=cmd_migrate)
 
     return parser
 
