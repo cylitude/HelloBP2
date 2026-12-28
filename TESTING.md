@@ -890,3 +890,30 @@ Parity fixes found on review: the connector gained `migration_verify` (the
 drift check the CLI already had), and AGENTS.md — the guide for Codex and other
 shell agents — now has the extract and check steps. Not yet certified: Doubao
 Work on this flow, Codex. The edge test has no connector tool yet.
+
+### 24.1 Stale-plan fix, after the first Doubao run on the new flow (2026-12-28)
+
+Doubao Work (connector `hellobp2-acme`, 15 tools) ran the assessment using only
+the connector, with no writes, and its plan passed the check — yet it scored 58/69. Its
+extract was fresh, but it reused the plan an earlier Doubao run had left in the
+folder hours before, built under the older playbook. The coverage check cannot
+see that: an old plan still cites every unit. The 11 differences were exactly the
+rows that day's playbook fixes changed (country not-in, IP range via an IP group,
+"nothing to set", and others).
+
+Fix, in code, so it holds for every agent:
+
+- `bpctl migrate extract` / `migration_extract` moves everything already in the
+  zone folder (plan, previews, reports, the old extract) to `archive/<time>/`
+  and says the old plan must not be reused. It refuses a folder whose plan was
+  applied live (`run/state.json`), since moving it would part the run from the
+  plan that verify and teardown need.
+- The extract stamps `inventory.json` with `hellobp_version` (bpctl's version
+  plus a hash of the migrate playbooks and the checker) and `extracted_at`.
+- `bpctl migrate check` / `migration_check` (and so every apply and preview)
+  refuses a plan whose extract has a different stamp, or whose `plan/*.json`
+  files are older than the extract.
+- The connector's instructions, the migrate skill, AGENTS.md and DOUBAO.md say
+  to start every assessment from a fresh extract.
+
+6 new tests (243 in all).

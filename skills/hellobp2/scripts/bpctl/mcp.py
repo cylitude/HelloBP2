@@ -116,7 +116,7 @@ Rules:
 5. Never ask for, print or echo a credential. hellobp_status shows which account is in use, masked.
 6. Several Cloudflare tokens may be saved under names. Call cloudflare_profiles with the zone to find the one that can see it, then pass that name as `profile` to cloudflare_call. You can choose among saved names only; you cannot add, remove or unlock one.
 7. Before writing a config payload, read hellobp_reference topic "gotchas". For a Cloudflare migration, read topic "migrate" first and follow it; report every feature that cannot carry across.
-8. A Cloudflare migration, in order: migration_extract (reads the whole zone; never read it call by call) → read topic "migrate" and its playbooks → write plan/steps.json and plan/report.json with migration_save → migration_check, fix every error it lists, and check again until it is clean → migration_preview → show the user what it will create and get one explicit yes for the whole plan → migration_apply with the token → migration_status until it has finished → migration_report. Never one byteplus_call per step.
+8. A Cloudflare migration or assessment, in order — always from the start, even if the zone's folder already holds a plan: migration_extract (reads the whole zone; never read it call by call; it moves any earlier plan to archive/) → read topic "migrate" and its playbooks → write plan/steps.json and plan/report.json with migration_save → migration_check, fix every error it lists, and check again until it is clean → migration_preview → show the user what it will create and get one explicit yes for the whole plan → migration_apply with the token → migration_status until it has finished → migration_report. Never one byteplus_call per step.
 """
 
 
@@ -964,8 +964,10 @@ class Server:
         except Exception as exc:          # noqa: BLE001 — report, don't crash the server
             return {"ok": False, "error": str(exc)[:500], "folder": str(root)}
         summary.update({"ok": True, "folder": str(root), "files": ["inventory.json", "coverage.json", "raw/"],
-                        "next": "read inventory.json, coverage.json and raw/ with migration_read, read "
-                                "hellobp_reference topic migrate, write the plan, then migration_check"})
+                        "next": ("the earlier plan is in " + summary["archived"] + "/ and must not be reused; "
+                                 if summary.get("archived") else "")
+                                + "read inventory.json, coverage.json and raw/ with migration_read, read "
+                                "hellobp_reference topic migrate, write a new plan, then migration_check"})
         return summary
 
     def tool_migration_check(self, args):

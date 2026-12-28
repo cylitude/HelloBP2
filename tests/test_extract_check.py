@@ -251,3 +251,70 @@ def test_connector_extract_files_cannot_be_edited(tmp_path, monkeypatch):
         out = save(path)
         assert not out["ok"] and "migration_extract" in out["error"], path
     assert save("plan/report.json")["ok"]
+
+
+# ── a plan from an earlier run is never reused ───────────────────────────────
+
+def _complete(root):
+    _plan(root, [POLICY], COMPLETE, stays_on_cloudflare=["DNS", "Email Routing (2 rules)"])
+
+
+def test_extracting_again_moves_the_old_plan_aside(extracted):
+    root, _, _ = extracted
+    _complete(root)
+    (root / "report.md").write_text("old report")
+    summary = extract.Extractor(FakeCF(), root).run("example.com")
+    archived = root / summary["archived"]
+    assert summary["archived"].startswith("archive/")
+    assert (archived / "plan" / "report.json").is_file() and (archived / "report.md").is_file()
+    assert (archived / "inventory.json").is_file()
+    assert not (root / "plan").exists() and not (root / "report.md").exists()
+    assert (root / "inventory.json").is_file() and (root / "coverage.json").is_file()
+    # The new extract with no plan is not a pass.
+    assert not check.check(root)["ok"]
+
+
+def test_a_first_extract_archives_nothing(extracted):
+    _, _, summary = extracted
+    assert summary["archived"] is None
+
+
+def test_extract_refuses_a_folder_with_a_live_run(extracted):
+    root, _, _ = extracted
+    _complete(root)
+    (root / "run").mkdir()
+    (root / "run" / "state.json").write_text("{}")
+    with pytest.raises(extract.ExtractError, match="applied live"):
+        extract.Extractor(FakeCF(), root).run("example.com")
+    assert (root / "plan" / "report.json").is_file(), "the live run's plan must stay where it is"
+
+
+def test_a_plan_from_an_older_hellobp_is_refused(extracted):
+    root, _, _ = extracted
+    _complete(root)
+    inv = json.loads((root / "inventory.json").read_text())
+    inv["hellobp_version"] = "2.2.0+0000000000"
+    (root / "inventory.json").write_text(json.dumps(inv))
+    result = check.check(root)
+    assert not result["ok"] and any("different HelloBP" in e and "extract again" in e for e in result["errors"])
+    del inv["hellobp_version"]
+    (root / "inventory.json").write_text(json.dumps(inv))
+    assert any("an older version" in e for e in check.check(root)["errors"])
+
+
+def test_a_plan_older_than_the_extract_is_refused(extracted):
+    import os
+    root, _, _ = extracted
+    _complete(root)
+    assert check.check(root)["ok"]
+    past = (root / "inventory.json").stat().st_mtime - 3600
+    os.utime(root / "plan" / "steps.json", (past, past))
+    result = check.check(root)
+    assert not result["ok"] and any("plan/steps.json predates this extract" in e for e in result["errors"])
+
+
+def test_hand_written_inventories_are_not_stamp_checked(tmp_path):
+    root = tmp_path / "example.com"
+    root.mkdir()
+    (root / "inventory.json").write_text(json.dumps({"zone": {"name": "example.com"}}))
+    assert check.stale_plan(root) == []

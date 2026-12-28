@@ -351,6 +351,35 @@ def _is_allow_step(step: dict) -> bool:
     return str(body.get("AclType", "")).lower() == "allow" or any(k == "PermitFeature" for _, k, _ in _walk(body))
 
 
+def stale_plan(root: Path) -> list:
+    """A plan that is not from this extract by this HelloBP, as errors to fix.
+
+    Coverage alone cannot see it: an old plan still cites every unit. Only
+    inventories bpctl extracted carry the stamp; hand-written ones are skipped.
+    """
+    from .extract import skill_fingerprint
+    inv_path = root / "inventory.json"
+    try:
+        inv = json.loads(inv_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if inv.get("extracted_by") != "bpctl migrate extract":
+        return []
+    redo = ("extract again (it moves the old plan to archive/) and write the plan from the new "
+            "extract, reading the playbook as it is now")
+    stamp, now = inv.get("hellobp_version"), skill_fingerprint()
+    if stamp != now:
+        return [f"this extract was made by a different HelloBP ({stamp or 'an older version'}; now {now}), "
+                f"so its plan may follow old mapping rules: {redo}"]
+    extracted = inv_path.stat().st_mtime
+    old = [f"plan/{p.name}" for p in (root / "plan").glob("*.json")
+           if p.stat().st_mtime < extracted - 1]
+    if old:
+        return [f"{', '.join(sorted(old))} predates this extract: write the plan again from the new "
+                "inventory.json and coverage.json"]
+    return []
+
+
 def check(root: Path, *, catalog=None) -> dict:
     """Check the plan in `root`. `catalog(service) -> set of action names`."""
     from . import migrate as migrate_mod
@@ -362,6 +391,7 @@ def check(root: Path, *, catalog=None) -> dict:
         return {"ok": False, "errors": [str(exc)], "warnings": [], "coverage": None}
     steps = {s.get("id"): s for s in plan["steps"]}
     have_inventory = (root / "inventory.json").is_file()
+    errors += stale_plan(root) if have_inventory else []
 
     report_path = root / "plan" / "report.json"
     try:

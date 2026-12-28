@@ -126,6 +126,12 @@ skill's gotchas, "Feature flags"). The extract saves the flags as
    section your report must cite**, each with its `ref`. Don't edit these
    files. [extract.md](references/extract.md) lists what it reads and how it
    sorts failures.
+
+   **Every assessment and migration starts with a fresh extract and a new
+   plan.** Never reuse a plan from an earlier run, even one that passes the
+   check: it may follow older mapping rules. The extract moves anything already
+   in the folder to `archive/<time>/`, and `bpctl migrate check` refuses a plan
+   written before the extract or by a different HelloBP version.
 2. **Plan** every feature: [mapping.md](references/mapping.md), with the stage
    references for payload shapes: [execute.md](references/execute.md) (policies
    and domains), [ssl.md](references/ssl.md) (certificates), [waf.md](references/waf.md)

@@ -980,8 +980,10 @@ def cmd_migrate_extract(args) -> int:
         return _fail(str(exc), hint="check the token can see this zone: bpctl cf-token which " + args.zone)
     summary.update({"ok": True, "folder": str(root), "inventory": "inventory.json", "coverage": "coverage.json",
                     "byteplus_read": bp is not None,
-                    "next": "plan from inventory.json and coverage.json (every coverage unit goes in the report), "
-                            f"then `bpctl migrate check {args.dir}`"})
+                    "next": (f"the earlier plan is in {summary['archived']}/ and must not be reused; "
+                             if summary.get("archived") else "")
+                            + "write a new plan from inventory.json and coverage.json (every coverage unit goes "
+                            f"in the report), then `bpctl migrate check {args.dir}`"})
     return _emit(summary)
 
 

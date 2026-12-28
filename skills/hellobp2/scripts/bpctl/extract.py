@@ -18,8 +18,10 @@ Stdlib only.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import shutil
 import time
 from pathlib import Path
 
@@ -80,6 +82,27 @@ ZONE_SECTIONS = [
     ("argo_tiered_caching", "/argo/tiered_caching", None, False, True, "Zone Settings:Read"),
 ]
 RETIRED = re.compile(r"(?i)deprecat|no longer (available|supported)|retired|sunset")
+
+
+def skill_fingerprint() -> str:
+    """bpctl's version plus a hash of the mapping playbooks and the checker.
+
+    Stamped into inventory.json; `check` refuses a plan whose extract carries a
+    different stamp, so a skill update always means a fresh extract and plan.
+    """
+    from .cli import VERSION
+    here = Path(__file__).resolve().parent
+    files = [here / "check.py", here / "extract.py"]
+    playbook = here.parents[2] / "hellobp2-migrate"
+    if playbook.is_dir():
+        files += [playbook / "SKILL.md", *sorted((playbook / "references").glob("*.md"))]
+    digest = hashlib.sha256()
+    for path in files:
+        try:
+            digest.update(path.name.encode() + b"\0" + path.read_bytes())
+        except OSError:
+            continue
+    return f"{VERSION}+{digest.hexdigest()[:10]}"
 
 
 class ExtractError(RuntimeError):
@@ -177,6 +200,33 @@ class Extractor:
             result = _strip_logpush(result)
         return self._save(name, {"ok": True, "path": path, "result": result}), result
 
+    # ── an earlier run in the same folder ───────────────────────────────────
+    def _set_aside(self) -> str | None:
+        """Move an earlier extract and plan into archive/<time>/, so nothing old is reused.
+
+        A plan written from an older extract, or by an older playbook, still
+        passes the coverage check — so a fresh extract never leaves one in place.
+        A folder whose plan was applied live is refused: moving it would part the
+        live run from the plan that verify and teardown need.
+        """
+        if (self.root / "run" / "state.json").is_file():
+            raise ExtractError(
+                f"{self.root} holds a migration that was applied live (run/state.json). Extracting "
+                "again here would separate that run from its plan. Check it with verify, remove it "
+                "with teardown, or have the person move the folder aside, then extract again.")
+        old = [p for p in self.root.iterdir() if p.name != "archive"] if self.root.is_dir() else []
+        if not old:
+            return None
+        dest = self.root / "archive" / time.strftime("%Y%m%d-%H%M%S")
+        n = 1
+        while dest.exists():
+            n += 1
+            dest = dest.with_name(f"{dest.name.split('.')[0]}.{n}")
+        dest.mkdir(parents=True)
+        for path in old:
+            shutil.move(str(path), str(dest / path.name))
+        return str(dest.relative_to(self.root))
+
     # ── the zone ────────────────────────────────────────────────────────────
     def run(self, zone_name: str) -> dict:
         started = time.time()
@@ -188,6 +238,9 @@ class Extractor:
             raise ExtractError(f"no Cloudflare zone named {zone_name!r} is visible to this token")
         zone = zones[0]
         zid = zone["id"]
+        archived = self._set_aside()
+        if archived:
+            self.log(f"earlier extract and plan moved to {archived}/ — write a new plan from this extract")
         account_id = (zone.get("account") or {}).get("id")
         self._save("zone", {"ok": True, "path": f"/zones/{zid}", "result": zone})
         self.log(f"zone {zone_name} ({zid}), plan {(zone.get('plan') or {}).get('name')}")
@@ -195,6 +248,8 @@ class Extractor:
         inv = {
             "format": "hellobp-inventory/1",
             "extracted_by": "bpctl migrate extract",
+            "hellobp_version": skill_fingerprint(),
+            "extracted_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "zone": {k: zone.get(k) for k in ("id", "name", "status", "paused", "name_servers",
                                               "original_name_servers")}
                     | {"plan": (zone.get("plan") or {}).get("name"), "account_id": account_id},
@@ -239,7 +294,8 @@ class Extractor:
              "units": units}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         return {"zone": zone_name, "zone_id": zid, "plan": inv["zone"]["plan"], "reads": self.reads,
                 "seconds": inv["seconds"], "errors": self.errors, "notes": len(self.notes),
-                "coverage_units": len(units)}
+                "coverage_units": len(units), "archived": archived,
+                "hellobp_version": inv["hellobp_version"]}
 
     def _account(self, inv, account_id, zone_name):
         acct = f"/accounts/{account_id}"

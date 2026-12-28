@@ -148,7 +148,9 @@ A **migration** is different: its plan is hundreds of writes, so it is
 confirmed once, as a whole. `migration_extract` reads the whole Cloudflare
 zone in one call, and `migration_check` holds the agent's plan to it: nothing
 left out, nothing widened, every item traced. The agent can't edit the extract,
-so it can't make the check pass by deleting what it missed. `migration_preview`
+so it can't make the check pass by deleting what it missed. A new extract moves
+any earlier plan to `archive/`, and the check refuses a plan written before the
+extract or by an older HelloBP, so an old plan is never reused. `migration_preview`
 runs the check again, dry-runs the saved plan and
 returns one token bound to that exact plan; after your yes, `migration_apply`
 runs it as a background process on this computer, with the same readbacks,

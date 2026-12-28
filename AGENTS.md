@@ -271,7 +271,9 @@ answer:
 2. `bpctl migrate extract migration/<zone> --zone <zone> --config ~/.hellobp/<account>.json`
    (add `--cf-profile <name>` when several Cloudflare tokens are saved) — reads
    the whole zone into `inventory.json`, `raw/` and `coverage.json`. Don't read
-   the zone yourself with `bpctl cf`, and never edit these files.
+   the zone yourself with `bpctl cf`, and never edit these files. Always start
+   here, even when the folder already holds a plan: the extract moves an earlier
+   plan to `archive/`, and you write a new one.
 3. Map every feature and write `migration/<zone>/plan/steps.json`,
    `plan/payloads/` and `plan/report.json`
    (`skills/hellobp2-migrate/references/plan-format.md`).
