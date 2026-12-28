@@ -163,3 +163,36 @@ def test_setup_read_check_names_the_missing_permission():
     assert all(p.startswith("/zones/z1/") for p in calls)
     assert {m["area"] for m in missing} == {"Page Rules", "User-Agent rules"}
     assert "user token" in next(m for m in missing if m["area"] == "Page Rules")["permission"]
+
+
+# ------------------------------------------------------- connector printout
+
+def test_setup_prints_connector_fields_for_this_machine(tmp_path, monkeypatch, capsys):
+    """`bpctl setup --connector <name>` prints what to type into Doubao Work:
+    absolute paths for this machine, one parameter per row, no secrets, and the
+    Cloudflare profile pinned only when one is saved under that name."""
+    import json
+    from bpctl import cli, cftokens
+
+    monkeypatch.setattr(cli.Path, "home", classmethod(lambda cls: tmp_path))
+    acct = tmp_path / ".hellobp" / "acme.json"
+    acct.parent.mkdir()
+    acct.write_text(json.dumps({"access_key": "AKSECRET123", "secret_key": "SKSECRET456"}))
+
+    monkeypatch.setattr(cftokens, "info", lambda name: None)
+    c = cli.connector_fields("acme")
+    assert c["args"][1:] == ["mcp", "--config", str(acct)]
+    assert c["args"][0].endswith("/scripts/bpctl.py") and Path(c["args"][0]).is_absolute()
+    assert Path(c["command"]).is_absolute() and "--allow-live" not in c["args"]
+
+    monkeypatch.setattr(cftokens, "info", lambda name: {"note": "x"} if name == "acme" else None)
+    assert cli.connector_fields("acme")["args"][-2:] == ["--cf-profile", "acme"]
+
+    assert cli.main(["setup", "--connector", "acme"]) == 0
+    out = capsys.readouterr().out
+    assert "Create Custom Connector" in out and "--allow-live" in out
+    assert "SECRET" not in out and "`" not in out.split("(any other")[0]
+    for row in cli.connector_fields("acme")["args"]:
+        assert f"\n    {row}\n" in out
+
+    assert cli.main(["setup", "--connector", "nobody"]) == 1

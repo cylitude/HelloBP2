@@ -9,7 +9,7 @@ minutes. Work down it in order; each section assumes the one before it passed.
 | | |
 |---|---|
 | **Install** | [§2](#2-install) — one command, any agent |
-| **Prove the code is sound** | [§4](#4-run-the-test-suite) — 209 tests, no credentials needed |
+| **Prove the code is sound** | [§4](#4-run-the-test-suite) — 220 tests, no credentials needed |
 | **Prove your account works** | [§5](#5-validate-against-your-byteplus-account) — the validation ladder |
 | **Actually use it** | [§6](#6-how-you-actually-use-it) — the part that surprises people |
 | **When it breaks** | [§9](#9-troubleshooting) |

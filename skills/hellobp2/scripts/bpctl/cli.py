@@ -635,6 +635,38 @@ def account_path(name: str) -> Path:
     return Path.home() / ".hellobp" / f"{name}.json"
 
 
+def connector_fields(name: str) -> dict:
+    """The MCP connector for account <name> on this machine, as absolute paths:
+    what to type into Doubao Work (or any MCP client) to add it. No secrets —
+    the connector only points at the account file and the Keychain profile."""
+    import os
+    mac_python = Path("/usr/bin/python3")
+    command = str(mac_python) if sys.platform == "darwin" and mac_python.exists() else sys.executable
+    script = Path(__file__).resolve().parent.parent / "bpctl.py"
+    args = [str(script), "mcp", "--config", str(account_path(name))]
+    if cftokens.info(name):          # pin the customer's own Cloudflare token, if saved under this name
+        args += ["--cf-profile", name]
+    return {"server_name": f"hellobp2-{name}", "transport": "STDIO", "command": command,
+            "args": args, "env": {},
+            "write_policy": "preview-only; add the parameter --allow-live for a migration window",
+            "mcp_json": {"mcpServers": {f"hellobp2-{name}": {"command": command, "args": args}}}}
+
+
+def _connector_text(name: str) -> str:
+    c = connector_fields(name)
+    rows = "".join(f"    {a}\n" for a in c["args"])
+    return (f"\nTo use it from Doubao Work: 插件 → + 添加 → 新建自定义连接器 (Create Custom Connector).\n"
+            f"Type or copy each value exactly; one parameter per row.\n\n"
+            f"  Server name:     {c['server_name']}\n"
+            f"  Transport type:  STDIO\n"
+            f"  Command:         {c['command']}\n"
+            f"  Parameters ({len(c['args'])} rows):\n{rows}"
+            f"  Environment variables: none\n\n"
+            f"This is preview-only: the agent can read and preview, never change anything.\n"
+            f"For a migration, add one more parameter row:  --allow-live\n"
+            f"(any other MCP client: `bpctl setup --connector {name} --json` prints the same as JSON)\n")
+
+
 def _write_account(path: Path, data: dict) -> None:
     import os
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -744,6 +776,17 @@ def _print_readiness(r: dict, write) -> None:
 
 
 def cmd_setup(args) -> int:
+    if args.connector:
+        try:
+            name = cftokens.check_name(args.name or "")
+        except cftokens.ProfileError as exc:
+            return _fail(str(exc), hint="usage: bpctl setup --connector <name>")
+        if not account_path(name).exists():
+            return _fail(f"no account file {account_path(name)}", hint=f"Run `bpctl setup {name}` first.")
+        if args.json:
+            return _emit({"ok": True, "account": name, "connector": connector_fields(name)})
+        sys.stdout.write(_connector_text(name))
+        return 0
     if args.check:
         name = args.name
         if not name:
@@ -751,7 +794,7 @@ def cmd_setup(args) -> int:
         result = readiness(cftokens.check_name(name), cf_profile=args.cf_profile,
                            timeout=args.timeout or 20, zone=args.zone)
         ready = result["byteplus"].get("ok") and result["cloudflare"].get("ok")
-        return _emit({"ok": bool(ready), **result})
+        return _emit({"ok": bool(ready), **result, "connector": connector_fields(name)})
 
     import getpass
     try:
@@ -820,6 +863,7 @@ def cmd_setup(args) -> int:
                   f"  Claude Code:  /hellobp2:migrate {zone} {name}\n"
                   f"  Other agents: \"Use HelloBP to migrate {zone} to BytePlus with account {name}.\"\n"
                   f"  Look first, change nothing:  /hellobp2:assess {zone} {name}\n")
+            write(_connector_text(name))
         else:
             write("\nNot ready yet — fix the ✗ items above, then run `bpctl setup "
                   f"{name}` again (it keeps what already works).\n")
@@ -1122,6 +1166,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--check", action="store_true",
                    help="only re-run the read-only checks for a saved account (agents may run this)")
     p.add_argument("--zone", help="with --check: also try every read a migration of this zone needs")
+    p.add_argument("--connector", action="store_true",
+                   help="print the Doubao Work / MCP connector fields for a saved account (no secrets)")
     p.set_defaults(func=cmd_setup)
 
     p = sub.add_parser("migrate", parents=[common],

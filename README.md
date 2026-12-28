@@ -278,10 +278,12 @@ Read ~/HelloBP2/AGENTS.md and follow it for everything to do with BytePlus or Cl
 
 Add HelloBP as a **local (STDIO) MCP server**. Apps start it without the
 terminal's PATH or `~`, so every path must be absolute. This prints the exact
-config, with your paths filled in:
+config, with your paths filled in (`bpctl setup` also prints it when it
+finishes):
 
 ```bash
-printf '{"mcpServers": {"hellobp2": {"command": "%s", "args": ["%s/HelloBP2/skills/hellobp2/scripts/bpctl.py", "mcp", "--config", "%s/.hellobp/acme.json"]}}}\n' "$(command -v python3)" "$HOME" "$HOME"
+bpctl setup --connector acme          # the fields, one per line, for forms like Doubao Work's
+bpctl setup --connector acme --json   # the same as an mcpServers entry, for config files
 ```
 
 | App | Where it goes |
@@ -435,7 +437,7 @@ HelloBP2/
 ├── skills/
 │   ├── hellobp2/              BytePlus: SKILL.md, references/, scripts/bpctl
 │   └── hellobp2-migrate/      Cloudflare → BytePlus playbooks — no code
-└── tests/                     209 tests, incl. signature parity with the SDK
+└── tests/                     220 tests, incl. signature parity with the SDK
 ```
 
 </details>

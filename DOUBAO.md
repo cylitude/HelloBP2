@@ -43,15 +43,64 @@ python3 <HELLOBP2>/skills/hellobp2/scripts/bpctl.py whoami --config ~/.hellobp/<
 
 ## 2. Add the connector (插件)
 
-Doubao Work → **插件·技能·伙伴** → **插件** → **+ 添加** → **新建自定义连接器**:
+Doubao Work → **插件·技能·伙伴** → **插件** → **+ 添加** → **新建自定义连接器**
+(Create Custom Connector).
 
-| Field | Value |
-|---|---|
-| 服务器名称 (name) | `hellobp2` |
-| 传输类型 (transport) | **STDIO** |
-| 运行命令 (command) | `/usr/bin/python3` (Windows: `python`) |
-| 参数 (arguments) | `<HELLOBP2>/skills/hellobp2/scripts/bpctl.py` · `mcp` · `--config` · `<HOME>/.hellobp/<account>.json` — plus the write flags from the table below |
-| 环境变量 (env) | none required. Optional: `HELLOBP_READ_ONLY` = `1` |
+**The quickest way:** `bpctl setup <name>` ends by printing every field below
+already filled in for this computer and account. To print them again at any
+time:
+
+```bash
+bpctl setup --connector acme
+```
+
+Copy each value from that printout into the form, one parameter per row. The
+printout holds only paths, never keys. It names the connector `hellobp2-<name>`,
+so one computer can have one connector per customer.
+
+**Filling it in by hand:** type every field yourself, or copy from the boxes
+below — never from a table or inline code. Copied inline code can carry a backtick into the field
+(`python3` followed by `` ` ``), and the connector then fails with
+`COMMAND_NOT_FOUND`. Replace `/Users/you` with your home folder and `acme`
+with the account name you gave `bpctl setup`; no `~`, no `<…>` placeholders.
+
+**服务器名称 (Server name)**
+
+```
+hellobp2
+```
+
+**传输类型 (Transport type):** STDIO
+
+**运行命令 (Command)** — on Windows, `python`:
+
+```
+/usr/bin/python3
+```
+
+**参数 (Parameters)** — one row per value; click **+** once for each:
+
+```
+/Users/you/HelloBP2/skills/hellobp2/scripts/bpctl.py
+```
+```
+mcp
+```
+```
+--config
+```
+```
+/Users/you/.hellobp/acme.json
+```
+
+then the write flags from the policy table below, each in its own row (for
+example `--allow-live`).
+
+**环境变量 (Environment variables):** none. Optional: `HELLOBP_READ_ONLY` = `1`.
+
+If `bpctl setup` saved a Cloudflare token under the same name, the printout
+adds two more rows, `--cf-profile` and the name, which hold the connector to
+that customer's token.
 
 Optional arguments: `--cf-profile <name>` (below) and `--work-dir <folder>`,
 where migration folders go — default `<HOME>/hellobp-work`, one
@@ -107,10 +156,15 @@ to preview-only afterwards.
 ### What these controls do and do not cover
 
 They bind the **connector's tools**, which is everything an agent can reach
-through this plugin. They are not a sandbox: an agent that *also* has shell
-access to the same machine (for example Doubao's 本地电脑 plugin) could run the
-`bpctl` CLI directly. For such tasks either leave shell access off, or set
-`"read_only": true` in the account file — which the CLI honours too.
+through this plugin. They are not a sandbox. Doubao installs an uploaded skill
+with its `scripts/` folder, and its agent can run skill scripts — so the
+`hellobp2` skill's own copy of `bpctl.py` is within its reach, as is the CLI on
+a machine where Doubao's 本地电脑 plugin is on. The skill tells the agent to use
+the connector's tools whenever they are present, never the shell, but that is
+an instruction, not a lock. What does lock: `"read_only": true` in the account
+file stops the connector **and** the CLI alike. Keep it on outside a migration
+window, keep the window short, and check `~/.hellobp/audit.jsonl` afterwards —
+every live write from either route is recorded there.
 
 ---
 
@@ -120,6 +174,11 @@ access to the same machine (for example Doubao's 本地电脑 plugin) could run 
 
 - `<HELLOBP2>/skills/hellobp2`
 - `<HELLOBP2>/skills/hellobp2-migrate`
+
+Upload the two folders, not the whole repo: Doubao expects `SKILL.md` at the
+root of each upload, and the rest of the repo (installer, tests, Claude Code
+plugin files) is no use to it. The skills are the instructions; the connector
+does the work. A skill without the connector can only describe a migration.
 
 Each folder has `SKILL.md` at its root with the YAML name and description
 Doubao requires. Upload them as **personal skills** (用户自建技能). Publishing
@@ -142,6 +201,21 @@ In a **new** task (新工作任务):
 
 If the agent ever reports a change as done from a preview, or uses a
 `confirm_token` without asking you, stop and report it — that is a skill bug.
+
+### If the connector shows 启动失败 / start failed
+
+Doubao logs why, on macOS in
+`~/Library/Application Support/DoubaoWork/sdk_storage/log/saman_<date>.0.log`:
+
+```bash
+grep -a "CONNECTOR_STDIO_EXECUTABLE\|COMMAND_NOT_FOUND\|START_FAILED" ~/Library/Application\ Support/DoubaoWork/sdk_storage/log/saman_*.log | tail -5
+```
+
+| Log says | Cause | Fix |
+|---|---|---|
+| `COMMAND_NOT_FOUND`, and the command shown has an extra character at the end | a stray character, often a backtick, pasted into the command |  retype the command field |
+| `COMMAND_NOT_FOUND` with a clean path | no Python there | run `command -v python3` in Terminal and use that path |
+| it starts, then exits | a wrong parameter path | run the command and parameters in Terminal yourself: it should wait silently for input; Ctrl-C to quit |
 
 ---
 
