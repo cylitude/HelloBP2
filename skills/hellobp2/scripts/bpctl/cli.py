@@ -653,18 +653,29 @@ def connector_fields(name: str) -> dict:
 
 
 def _connector_text(name: str) -> str:
+    """The connector laid out like Doubao Work's form, field by field. Every
+    value sits alone on its own line with nothing before or after it, so a
+    triple-click copies exactly the value — no label, space or backtick."""
     c = connector_fields(name)
-    rows = "".join(f"    {a}\n" for a in c["args"])
-    return (f"\nTo use it from Doubao Work: 插件 → + 添加 → 新建自定义连接器 (Create Custom Connector).\n"
-            f"Type or copy each value exactly; one parameter per row.\n\n"
-            f"  Server name:     {c['server_name']}\n"
-            f"  Transport type:  STDIO\n"
-            f"  Command:         {c['command']}\n"
-            f"  Parameters ({len(c['args'])} rows):\n{rows}"
-            f"  Environment variables: none\n\n"
-            f"This is preview-only: the agent can read and preview, never change anything.\n"
-            f"For a migration, add one more parameter row:  --allow-live\n"
-            f"(any other MCP client: `bpctl setup --connector {name} --json` prints the same as JSON)\n")
+
+    def head(title, note=""):
+        bar = "─" * max(4, 58 - len(title) - len(note))
+        return f"\n── {title} {bar}{(' ' + note) if note else ''}\n"
+
+    boxes = "".join(f"Box {i}\n{a}\n" for i, a in enumerate(c["args"], 1))
+    n = len(c["args"]) + 1
+    return ("\nDoubao Work → 插件 → + 添加 → 新建自定义连接器 (Create custom connector)\n"
+            "Fill in each field below, top to bottom. Copy only the value lines:\n"
+            "triple-click one to select it, then paste it into the matching field.\n"
+            + head("Server name") + f"{c['server_name']}\n"
+            + head("Transport type") + "STDIO   ← choose it from the dropdown\n"
+            + head("Command") + f"{c['command']}\n"
+            + head("Parameters", "click + Install once per box") + boxes
+            + f"Box {n}   only if the agent may make changes (each one still needs your yes)\n"
+            "--allow-live\n"
+            + head("Environment variables") + "leave empty\n"
+            "\nThen Save. In a new task, ask: \"What can the HelloBP connector do right now?\"\n"
+            f"Other MCP apps: `bpctl setup --connector {name} --json` gives the same as JSON.\n")
 
 
 def _write_account(path: Path, data: dict) -> None:

@@ -190,9 +190,13 @@ def test_setup_prints_connector_fields_for_this_machine(tmp_path, monkeypatch, c
 
     assert cli.main(["setup", "--connector", "acme"]) == 0
     out = capsys.readouterr().out
-    assert "Create Custom Connector" in out and "--allow-live" in out
-    assert "SECRET" not in out and "`" not in out.split("(any other")[0]
-    for row in cli.connector_fields("acme")["args"]:
-        assert f"\n    {row}\n" in out
+    assert "Create custom connector" in out and "\n--allow-live\n" in out
+    assert "SECRET" not in out and "`" not in out.split("Other MCP apps")[0]
+    c = cli.connector_fields("acme")
+    # every value alone on its own line, so a triple-click copies exactly it
+    for value in [c["server_name"], c["command"], *c["args"]]:
+        assert f"\n{value}\n" in out
+    for i, row in enumerate(c["args"], 1):
+        assert f"Box {i}\n{row}\n" in out
 
     assert cli.main(["setup", "--connector", "nobody"]) == 1

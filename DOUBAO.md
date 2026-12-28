@@ -54,8 +54,11 @@ time:
 bpctl setup --connector acme
 ```
 
-Copy each value from that printout into the form, one parameter per row. The
-printout holds only paths, never keys. It names the connector `hellobp2-<name>`,
+It is laid out like the form itself — Server name, Transport type, Command,
+then Box 1, Box 2, … for the parameters (click **+ Install** once per box) —
+with every value alone on its own line: triple-click a line to copy exactly
+that value. The paths are this computer's own, and it holds only paths, never
+keys. It names the connector `hellobp2-<name>`,
 so one computer can have one connector per customer.
 
 **Filling it in by hand:** type every field yourself, or copy from the boxes
