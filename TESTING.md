@@ -788,3 +788,27 @@ while a per-client key remains; otherwise the rule is `not_migrated`.
 
 Not covered: a real paid zone's API responses (the data was written from
 Cloudflare's docs), volume, and enforcement at the edge.
+
+### 23a. Correction and re-run (2026-12-28)
+
+A review of §23 found two mappings that broke the skill's core rule (an
+approximation never widens access), and a grader too lenient to notice:
+
+- a skip of **specific** managed rules became an allow that skipped **all**
+  vulnerability protection for those requests;
+- a bot-score rule became BytePlus's managed bot classification switched on for
+  every host — not equivalent in either direction.
+
+Both are now `not_migrated` (`needs_person`): protection stays on, and the bot
+classification is only suggested. The grader now marks a row PARTLY when only
+some of its matching items have an allowed status, and prints how many rows
+accept more than one status (35 of 77). Re-grading §23's report under the
+corrected rules showed exactly those 2 rows as wrong.
+
+A new fresh agent on a clean copy of the zone, with the corrected skill: 103
+steps, preview `ok`, nothing written; no allow except the full managed-rules
+skip on `/webhooks/*`; `SystemBotEnable` nowhere. Grade: 72 ok, 5 partly, 0
+wrong, 0 missing. The 5 partly rows are rules split into parts, each part
+checked by hand: cache rules whose TTL and `utm_*` exclusion migrate exactly
+while header, cookie and device keys don't; Cache Reserve; a managed transform
+whose header removal migrates exactly.

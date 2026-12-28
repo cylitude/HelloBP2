@@ -187,7 +187,7 @@ bpctl call waf UpdateWafServiceControl --region byteplus-global --body '{
 | IP allow / block lists | on | `CreateAclRule` | `WhiteEnable`, `BlackIpEnable` |
 | **Custom bot rules** | **off** | `CreateCustomBotConfig` — challenges, ASN and condition rules | `CustomBotEnable` |
 | **Bot statistics / frequency** | **off** | `CreateBotAnalyseProtectRule` (`StatisticalType` 2 / 1) | `BotRepeatEnable`, `BotFrequencyEnable` |
-| Managed bot classification | off | BytePlus's own bot signatures | `SystemBotEnable` |
+| Managed bot classification | off | BytePlus's own bot signatures — **never switched on by a migration** (see Bot Management below) | `SystemBotEnable` |
 
 Plan one `UpdateWafServiceControl` step per host after its WAF rules, turning
 on exactly the modules that host has rules in, plus `WafEnable` from the
@@ -240,10 +240,19 @@ bpctl call waf UpdateVulnerabilityConfig --region byteplus-global --body '{
 managed phase with `action_parameters.ruleset: "current"`, or anywhere with
 `phases` naming `http_request_firewall_managed` — becomes a WAF `CreateAclRule`
 `AclType: "Allow"` with its conditions and `PermitFeature: ["vuln_signature"]`
-(add `"scan_freqvuln"` and `"scan_direnum"` when those scans are on). A skip of
-**specific** managed rules (`action_parameters.rules`) has no per-rule
-equivalent: the allow skips all vulnerability rules for those requests —
-Approximate, **looser**; say so.
+(add `"scan_freqvuln"` and `"scan_direnum"` when those scans are on). That
+skips the same thing Cloudflare skipped — all managed rules for those requests
+— so it doesn't widen access; it is Approximate only where the conditions are.
+
+A skip of **specific** managed rules (`action_parameters.rules`, or
+`action_parameters.rulesets` naming only some of the zone's managed rulesets)
+has no per-rule equivalent. **Don't create the allow:** it would switch off every
+vulnerability rule for those requests, letting through attacks Cloudflare still
+blocked. Keep full protection and report the skip `not_migrated`
+(`needs_person`): BytePlus may block requests Cloudflare let through there
+(false positives); if the customer sees them, a person adds a
+`CreateVulWhiteField` exception for the field involved, or accepts the wider
+allow knowingly.
 
 `CreateVulWhiteField` (`FieldArea`: `url`, `args`, `cookies`, `headers` or
 `bodydetail`, with `FieldList` the name) stops vulnerability rules inspecting
@@ -431,9 +440,14 @@ host and action. Conditions are OR'ed (`Logic: 2`) or AND'ed (`Logic: 1`):
 
   **Enterprise Bot Management fields** other than JA3 have no condition:
   `cf.bot_management.score` and `cf.bot_management.verified_bot` /
-  `cf.client.bot` → the closest is BytePlus's managed bot classification
-  (`SystemBotEnable: 1` on the host — off by default): Approximate, it uses
-  BytePlus's own signatures, not a score. `cf.bot_management.ja4`,
+  `cf.client.bot` have no equivalent condition. A rule that uses them is
+  `not_migrated` (`needs_person`), like Bot Fight Mode: BytePlus's managed bot
+  classification (`SystemBotEnable`) is the nearest feature, but it decides by
+  its own signatures, not a score — it would let through some bots Cloudflare
+  challenged and may block bots Cloudflare allowed. Name it as the suggestion;
+  **don't switch it on**. When the rule also has conditions BytePlus can
+  express (a path, a method), report the whole rule — dropping the bot test
+  would widen it to every visitor. `cf.bot_management.ja4`,
   `cf.bot_management.js_detection.passed`, `cf.bot_management.detection_ids`
   and `cf.threat_score` → **not possible**; report each rule that uses them.
 

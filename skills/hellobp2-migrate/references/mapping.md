@@ -520,8 +520,9 @@ the fields it uses:
 | `http.request.version` | **manual** — no WAF condition for the HTTP version |
 | `ip.geoip.continent` | WAF `UpdateAreaBlockRule` with the continent's countries |
 | `cf.tls_version` | encryption policy `TlsVersion` (raise the minimum) |
-| `cf.waf.score*`, managed-rule exceptions | WAF vulnerability protection |
-| `cf.client.bot`, `cf.bot_management.*` | WAF bot protection |
+| `cf.waf.score*` | WAF vulnerability protection preset (waf.md); managed-rule exceptions — see the buckets below |
+| `cf.bot_management.ja3_hash` | WAF condition `request.ja3-hash` (waf.md) |
+| `cf.client.bot`, other `cf.bot_management.*` fields | **manual** — no equivalent condition (waf.md, Bot Management) |
 | `cf.waf.credential_check.*` | **unsupported** — no leaked-credential detection |
 | a custom block response (`action_parameters.response`) | WAF custom block page |
 | rate limiting (`http_ratelimit`) | WAF CC rule — `CreateCCRule` (see section 6) |
@@ -603,8 +604,7 @@ line. Mark them 🟡.
 | rate limiting (`http_ratelimit`) | WAF CC rule (`CreateCCRule`) — note what doesn't carry: response-code counting, verified-bot exclusions, challenge actions |
 | Advanced Rate Limiting: several counting keys, counting expressions, periods over 30 minutes | `CreateCCRule` with up to 10 `Field` keys (IP, header, cookie, query argument, JA3) — keys BytePlus can't count by (ASN, country, host, JA4, body) are left out, which is stricter; a rule left with no per-client key is not migrated (waf.md) |
 | managed WAF rulesets (Free Managed, Cloudflare Managed, OWASP Core) | vulnerability protection preset `loose` / `normal` / `strict`, with `block` or `observe` (waf.md). Per-rule overrides are listed, not copied: BytePlus rule ids differ |
-| managed-rule exceptions (`skip` of managed rules) | WAF allow with `PermitFeature: ["vuln_signature"]` — a skip of specific rules becomes a skip of all of them for those requests: **looser**, name it in the approval |
-| Bot Management score, verified bots (`cf.bot_management.score`, `cf.client.bot`) | BytePlus managed bot classification (`SystemBotEnable`) — its own signatures, not a score |
+| managed-rule exceptions that skip **all** managed rules (`skip` with `ruleset: "current"`) | WAF allow with `PermitFeature: ["vuln_signature"]` — the same scope Cloudflare skipped (waf.md). A skip of **specific** managed rules is Manual, below |
 | custom rules on other fields that the WAF can express | WAF custom rule — the field table in section 4 |
 
 **Rules for approximating** — each exists to stop an approximation from doing
@@ -641,6 +641,8 @@ harm:
 | page rules other than `forwarding_url` | each action: cache settings → console caching; `ssl` → `OriginProtocol`; the rest per the settings tables |
 | managed transforms (`managed_headers`) | `add_security_headers` → set `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: same-origin`, `X-XSS-Protection: 1; mode=block` and delete `X-Powered-By` in every host's `ResponseHeader` (**approximate**: BytePlus sets them always, Cloudflare only when the origin hasn't; a host's own header rule wins). Visitor location headers and `remove_visitor_ip_headers`: **not possible** without Edge Functions / at all |
 | Bot Fight Mode, Super Bot Fight Mode, AI-crawler blocking, `security_level`, `browser_check` | WAF bot protection — no 1:1 |
+| rules using Bot Management score or verified bots (`cf.bot_management.score`, `cf.bot_management.verified_bot`, `cf.client.bot`) | the nearest is BytePlus managed bot classification (`SystemBotEnable`), which judges by its own signatures — a person decides; never switched on by the migration (waf.md) |
+| managed-rule skips of **specific** rules (`action_parameters.rules`) | keep full vulnerability protection; a person adds a field exception (`CreateVulWhiteField`) if BytePlus blocks requests Cloudflare let through — an allow would skip every rule (waf.md) |
 | WAF on the CDN domain | `CreateVolcWafServicesByBytePlusCDN {Domains: [...]}` puts existing CDN domains behind BytePlus WAF. Every WAF rule above needs this first; it is a write with billing impact — confirm with the user |
 | uploaded certificates (`custom_certificates`) | the customer's own PEM chain and key, uploaded as in ssl.md "Bringing an existing certificate" — Cloudflare never returns the key. Until then the host gets a free certificate; say which hosts and the issuer they had |
 | mTLS (client certificates, `cf.tls_client_auth` conditions) | only when the customer has their **own** CA: the encryption policy's `HTTPS.CertCheck` with that CA (in the official SDK, not yet checked live). Client certificates issued by Cloudflare's managed CA can't be verified anywhere else — the clients need new certificates |
