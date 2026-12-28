@@ -972,3 +972,36 @@ IA3 (IP group / allow held), and CF02, WC01 reported migrated where the key says
 approximate. Audit log unchanged (no writes).
 
 265 tests.
+
+### 24.4 Doubao on 2.5.0, and two follow-ups (2.5.1, 2026-12-29)
+
+Doubao Work, through the connector, the user's one-line prompt, on 2.5.0: 59
+connector calls in about 8 minutes; the draft's 45 steps plus 14 of its own
+(Rules Engine templates and bindings for three hosts, four WAF rules); check
+clean; a fresh report ("Cloudflare read … · HelloBP 2.5.0"); no writes (audit
+log unchanged). **62/69** — from 18/69 on 2.4.0. All 7 differences are on the
+cautious side (nothing over-claimed): the API host held because its
+missing-x-api-key block can't be enforced on BytePlus, and RD03, WC01, WC05,
+WM01, IA2, IA3 held or marked approximate. Doubao again looked at the folder
+with its own file tools before extracting; the extract archived and stamped the
+old report, and only the new one was shown.
+
+| Agent, test zone | Score |
+|---|---|
+| Claude Code (CLI) | 68/69 |
+| Claude Opus, connector only | 69/69 |
+| Doubao, connector, 2.5.0 | 62/69 |
+| Claude Haiku, connector only, 2.5.0 | 61/69 |
+
+Follow-ups in 2.5.1:
+
+- The check refuses a `reason` on a migrated or approximate item (Doubao marked
+  the api host approximate with `needs_person`, which slipped past the host
+  rule). A host may be held for access control BytePlus can't enforce, naming
+  the rule — mapping.md's general rule, of which mTLS and Access are examples.
+- Each todo rule item carries `playbook`: where the playbook usually puts that
+  kind of rule and the bucket it usually lands in (35 of 35 rules on the test
+  zone), so an agent starts from the mapping — the IP allow, IP-range
+  challenge and managed-rule cases both weaker models held back are spelled out.
+
+Every earlier Claude and Haiku plan still passes the check's rules. 267 tests.

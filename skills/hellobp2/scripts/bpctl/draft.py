@@ -28,6 +28,63 @@ FIELDS = {"feature", "status", "reason", "byteplus", "cloudflare", "why", "steps
           "flag", "unlocks", "notes"}
 
 
+CHALLENGES = ("challenge", "js_challenge", "managed_challenge")
+# Where the playbook carries each kind of rule — shown on its todo item so the
+# agent starts from the mapping rather than from nothing. (section, action) first,
+# then the section. The topics hold the payload shapes and the exceptions.
+PLAYBOOK = {
+    ("access_rules", "whitelist"): "WAF Allow ACL (CreateAclRule AclType Allow) — migrated when no Cloudflare "
+        "block or challenge covers any of its addresses; ranges that do are split first (topic migrate-waf, "
+        "Overlapping allow and block). Never a CDN allow list",
+    ("access_rules", "block"): "IpAccessRule deny on every host's delivery policy (migration_add_to_policy), or a "
+        "WAF Block ACL — migrated",
+    **{("access_rules", a): "WAF bot rule per host (CreateCustomBotConfig, Action js or captcha); a range goes "
+        "in an IP group (AddIpGroup) with Opretar 23 and the group id as a string — approximate "
+        "(topic migrate-waf)" for a in CHALLENGES},
+    ("ua_rules", "block"): "UaAccessRule deny on the hosts' delivery policies — migrated",
+    **{("ua_rules", a): "WAF bot rule per host on request.header.ua, Action js or captcha — approximate; "
+        "never a CDN deny (topic migrate-mapping, User-Agent blocking)" for a in CHALLENGES},
+    ("http_request_dynamic_redirect", None): "RedirectionRewrite on the hosts' policies for an exact path; a "
+        "prefix, wildcard, regex or query condition goes to the Rules Engine — migrated or approximate "
+        "(topic migrate-mapping, Redirects)",
+    ("http_request_transform", None): "OriginRewrite on the hosts' policies (URL rewrite) — migrated "
+        "(topic migrate-mapping, URI rewrites)",
+    ("http_response_headers_transform", None): "ResponseHeader on the hosts' policies — migrated; a condition "
+        "the policy can't take goes to the Rules Engine (topic migrate-mapping, Header transforms)",
+    ("http_request_late_transform", None): "RequestHeader on the hosts' policies — migrated "
+        "(topic migrate-mapping, Header transforms)",
+    ("http_request_cache_settings", None): "Cache / BrowserCache rule on the hosts' policies; a cookie, header "
+        "or prefix condition goes to the Rules Engine — migrated or approximate (topic migrate-mapping, "
+        "Cache rules)",
+    ("http_request_origin", None): "Origin port, OriginHost or SNI on the hosts' policies — migrated "
+        "(topic migrate-mapping, Origin rules)",
+    ("http_response_compression", None): "Compression on the hosts' policies — migrated "
+        "(topic migrate-mapping, Compression rules)",
+    ("http_config_settings", None): "the matching delivery-policy field for each setting it changes, or nothing "
+        "to set when it switches off a feature BytePlus doesn't have (topic migrate-mapping, Configuration "
+        "rules)",
+    ("http_ratelimit", None): "WAF CC rule per host (CreateCCRule) — approximate when the counting key or "
+        "period differs (topic migrate-waf)",
+    ("http_request_firewall_managed", "execute"): "UpdateVulnerabilityConfig per host: RuleMode loose for the "
+        "Free Managed Ruleset, normal for the Managed Ruleset — approximate (topic migrate-waf, Managed rules)",
+    ("http_request_firewall_managed", "skip"): "a managed-rule exception — topic migrate-waf, Managed rules",
+    ("http_request_firewall_custom", "block"): "a CDN access rule (IP, User-Agent, country, referer) when the "
+        "condition is only that; otherwise a WAF rule — migrated or approximate. A header-absent condition "
+        "is needs_person (topic migrate-waf)",
+    **{("http_request_firewall_custom", a): "WAF bot rule per host, Action js or captcha — approximate "
+        "(topic migrate-waf)" for a in CHALLENGES},
+    ("http_request_firewall_custom", "skip"): "carry the skip only for what it skips (a rate-limit exception "
+        "is a CC rule exception) — never a broad WAF allow (topic migrate-waf)",
+}
+
+
+def playbook_hint(unit: dict):
+    section, action = unit.get("section"), unit.get("action")
+    if section and section.startswith("account_"):
+        section = section[len("account_"):]
+    return PLAYBOOK.get((section, action)) or PLAYBOOK.get((section, None))
+
+
 class DraftError(ValueError):
     pass
 
@@ -65,6 +122,9 @@ def draft(root: Path) -> dict:
                 "cloudflare_refs": [unit["ref"]], "byteplus": "", "why": "", "steps": []}
         if unit["kind"] == "host":
             item["hosts"] = [unit["ref"]]
+        hint = playbook_hint(unit)
+        if hint:
+            item["playbook"] = hint
         items.append(item)
     for name, value in settings.items():
         if name in SETTINGS and _truthy(value):
@@ -107,7 +167,8 @@ def draft(root: Path) -> dict:
                      "and WAF rule steps after the existing ones with migration_save; then migration_update "
                      "the item as migrated or approximate with those steps. not_migrated is only for what "
                      "BytePlus can't do, and needs_person only for a decision the customer must make."),
-            "first_todo": [{"ref": i["ref"], "feature": i["feature"]} for i in todo[:15]]}
+            "first_todo": [{"ref": i["ref"], "feature": i["feature"], **({"playbook": i["playbook"]}
+                            if i.get("playbook") else {})} for i in todo[:15]]}
 
 
 def update_items(root: Path, updates: list, *, hosts=None, stays_on_cloudflare=None) -> dict:
@@ -148,7 +209,8 @@ def update_items(root: Path, updates: list, *, hosts=None, stays_on_cloudflare=N
     if stays_on_cloudflare is not None:
         report["stays_on_cloudflare"] = stays_on_cloudflare
     path.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    todo = [{"ref": i.get("ref"), "feature": i.get("feature")}
+    todo = [{"ref": i.get("ref"), "feature": i.get("feature"), **({"playbook": i["playbook"]}
+             if i.get("playbook") else {})}
             for i in report.get("items") or [] if i.get("status") == TODO]
     return {"ok": not refused, "updated": len(updated), "unknown_refs": unknown, "refused": refused,
             "todo_left": len(todo), "next_todo": todo[:15]}

@@ -145,8 +145,11 @@ skill's gotchas, "Feature flags"). The extract saves the flags as
    compression, zone-wide cache and nosniff), the domains, HTTPS on, and WAF
    onboarding when the zone has security rules. Pages, Worker (`AAAA 100::`),
    mTLS and Access hosts are held back with the reason. Every rule, product and
-   setting that needs judgment is an item with `"status": "todo"`. Change a
-   draft decision only if the playbook says otherwise for this zone.
+   setting that needs judgment is an item with `"status": "todo"`, and a rule's
+   item carries `playbook`: where the playbook usually puts that kind of rule,
+   and the bucket it usually lands in — start there, and read the topic it
+   names for the payload and the exceptions. Change a draft decision only if the
+   playbook says otherwise for this zone.
 3. **Plan** every item: [mapping.md](references/mapping.md), with the stage
    references for payload shapes: [execute.md](references/execute.md) (policies
    and domains), [ssl.md](references/ssl.md) (certificates), [waf.md](references/waf.md)

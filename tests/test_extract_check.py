@@ -348,6 +348,7 @@ def test_draft_lists_every_unit_as_todo_and_check_refuses_it(extracted):
     # The fixed-rule part is written and decided; the rules stay todo.
     assert by_ref["shop.example.com"]["status"] == "migrated" and by_ref["always_use_https"]["status"] == "migrated"
     assert by_ref[CACHE_RULE["id"]]["status"] == "todo"
+    assert "Cache / BrowserCache" in by_ref[CACHE_RULE["id"]]["playbook"], "todo rules point at the playbook"
     ids = [s["id"] for s in json.loads((root / "plan" / "steps.json").read_text())["steps"]]
     assert {"c01", "enc", "p-shop", "d-shop", "h-shop"} <= set(ids)
     result = check.check(root)
@@ -497,3 +498,14 @@ def test_rules_that_always_map_are_not_no_equivalent_and_most_rules_are_not_held
              for n in range(7, 10)]
     assert any("rules are held back" in p for p in check.deferral_problems(blocks + moved, units))
     assert check.deferral_problems(blocks[:4] + moved, units) == []
+
+
+def test_a_reason_belongs_only_to_not_migrated_items():
+    item = {"ref": "api.example.com", "feature": "api", "status": "approximate", "reason": "needs_person",
+            "cloudflare_refs": ["api.example.com"], "steps": ["1"]}
+    assert any("only for not_migrated" in p for p in check.deferral_problems([item], HOST_UNITS))
+
+
+def test_a_host_may_be_held_for_access_control_bytePlus_cannot_enforce():
+    why = "its /v1/private block needs x-api-key, which BytePlus can't enforce; creating it would leave it unprotected"
+    assert check.deferral_problems([_held("shop.example.com", why)], HOST_UNITS) == []

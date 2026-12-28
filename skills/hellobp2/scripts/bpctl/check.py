@@ -357,6 +357,7 @@ DIRECT_SETTINGS = {"always_use_https", "min_tls_version", "tls_1_3", "http3", "b
                    "websockets", "security_header"}
 # The only reasons mapping.md gives for holding a proxied host back.
 HOST_HOLD = re.compile(r"mtls|client cert|cloudflare access|zero trust|worker|pages|placeholder|"
+                       r"access control|can'?t (be )?enforce|unprotected|without (its|the) (key|header) check|"
                        r"nothing attached|left (it )?out|user (chose|declined|asked)", re.I)
 # What can hold a direct setting back: no certificate can be issued (TLS settings
 # bind to one) or a BytePlus feature flag is off.
@@ -378,6 +379,11 @@ def deferral_problems(items: list, units: list) -> list:
     """Items held back that the playbook says carry across."""
     problems = []
     hosts = {u["ref"].lower() for u in units if u.get("kind") == "host"}
+    for item in items:
+        if item.get("status") in ("migrated", "approximate") and item.get("reason"):
+            problems.append(f"{str(item.get('feature') or item.get('ref'))[:60]}: reason "
+                            f"{item['reason']!r} is only for not_migrated items. If it moves, drop the reason "
+                            "(say what differs in differs); if it is held back, make it not_migrated")
     held = [i for i in items if i.get("status") == "not_migrated" and i.get("reason") in ("needs_person",
                                                                                           "no_equivalent")]
     # Issuance blocked somewhere in the plan (a CAA record that excludes the
@@ -398,7 +404,8 @@ def deferral_problems(items: list, units: list) -> list:
             problems.append(f"{label}: a proxied host migrates with the origin Cloudflare uses, whatever it "
                             "is (placeholder and documentation addresses included — never invent one). Hold "
                             "a host back only for mTLS, Cloudflare Access, a Worker or Pages project, a "
-                            "placeholder with nothing attached, or the user leaving it out, and say which")
+                            "placeholder with nothing attached, access control BytePlus can't enforce on it "
+                            "(say which rule), or the user leaving it out — and say which")
     rule_units = {u["ref"]: u for u in units if u.get("kind") == "rule"}
     rule_items = [i for i in items if any(str(r) in rule_units for r in i.get("cloudflare_refs") or [])]
     for item in rule_items:
