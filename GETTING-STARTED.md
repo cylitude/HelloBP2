@@ -79,8 +79,8 @@ Nothing to `pip install` for normal use.
 From a fresh clone:
 
 ```bash
-git clone https://github.com/cylitude/HelloBP2.git
-cd HelloBP2 && ./install.sh
+git clone https://github.com/cylitude/HelloBP2.git ~/HelloBP2
+cd ~/HelloBP2 && ./install.sh
 ```
 
 Or, if you already have the repo, run `./install.sh` from its root.

@@ -646,8 +646,10 @@ def connector_fields(name: str) -> dict:
     args = [str(script), "mcp", "--config", str(account_path(name))]
     if cftokens.info(name):          # pin the customer's own Cloudflare token, if saved under this name
         args += ["--cf-profile", name]
+    skills_dir = script.parent.parent.parent          # <checkout>/skills
+    skills = [str(skills_dir / s) for s in ("hellobp2", "hellobp2-migrate")]
     return {"server_name": f"hellobp2-{name}", "transport": "STDIO", "command": command,
-            "args": args, "env": {},
+            "args": args, "env": {}, "skills": skills,
             "write_policy": "preview-only; add the parameter --allow-live for a migration window",
             "mcp_json": {"mcpServers": {f"hellobp2-{name}": {"command": command, "args": args}}}}
 
@@ -674,7 +676,12 @@ def _connector_text(name: str) -> str:
             + f"Box {n}   only if the agent may make changes (each one still needs your yes)\n"
             "--allow-live\n"
             + head("Environment variables") + "leave empty\n"
-            "\nThen Save. In a new task, ask: \"What can the HelloBP connector do right now?\"\n"
+            "\nThen Save.\n"
+            "\nDoubao Work → 插件·技能·伙伴 → 技能 → Upload Skill — once for each folder.\n"
+            "In the folder picker press Cmd-Shift-G and paste the path.\n"
+            + head("Skill 1") + f"{c['skills'][0]}\n"
+            + head("Skill 2") + f"{c['skills'][1]}\n"
+            "\nIn a new task, ask: \"What can the HelloBP connector do right now?\"\n"
             f"Other MCP apps: `bpctl setup --connector {name} --json` gives the same as JSON.\n")
 
 

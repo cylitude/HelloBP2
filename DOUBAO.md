@@ -173,10 +173,18 @@ every live write from either route is recorded there.
 
 ## 3. Add the skills (技能)
 
-**插件·技能·伙伴** → **技能** → upload a local folder, twice:
+**插件·技能·伙伴** → **技能** → **Upload Skill**, once for each folder. The
+`bpctl setup` printout lists both, as this computer's real paths (Skill 1 and
+Skill 2). With the clone in the usual place they are:
 
-- `<HELLOBP2>/skills/hellobp2`
-- `<HELLOBP2>/skills/hellobp2-migrate`
+```
+~/HelloBP2/skills/hellobp2
+```
+```
+~/HelloBP2/skills/hellobp2-migrate
+```
+
+In the folder picker, press **Cmd-Shift-G** and paste the path; it accepts `~`.
 
 Upload the two folders, not the whole repo: Doubao expects `SKILL.md` at the
 root of each upload, and the rest of the repo (installer, tests, Claude Code

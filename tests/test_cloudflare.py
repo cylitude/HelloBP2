@@ -198,5 +198,9 @@ def test_setup_prints_connector_fields_for_this_machine(tmp_path, monkeypatch, c
         assert f"\n{value}\n" in out
     for i, row in enumerate(c["args"], 1):
         assert f"Box {i}\n{row}\n" in out
+    # the two skill folders, real paths in this checkout, each on its own line
+    assert [Path(s).name for s in c["skills"]] == ["hellobp2", "hellobp2-migrate"]
+    for s in c["skills"]:
+        assert (Path(s) / "SKILL.md").is_file() and f"\n{s}\n" in out
 
     assert cli.main(["setup", "--connector", "nobody"]) == 1
