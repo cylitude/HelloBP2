@@ -239,7 +239,8 @@ def test_protocol_plumbing(env):
     tools = server.handle({"jsonrpc": "2.0", "id": 6, "method": "tools/list"})["result"]["tools"]
     assert {t["name"] for t in tools} == {"hellobp_status", "byteplus_catalog", "byteplus_call",
                                           "cloudflare_call", "cloudflare_profiles", "hellobp_reference",
-                                          "migration_extract", "migration_check", "migration_save", "migration_read", "migration_preview",
+                                          "migration_extract", "migration_draft", "migration_update",
+                                          "migration_check", "migration_save", "migration_read", "migration_preview",
                                           "migration_apply", "migration_status", "migration_verify", "migration_report"}
     # No tool lets the agent pick the account or arm writes.
     for tool in tools:
@@ -729,3 +730,19 @@ def test_connector_only_migration_runs_with_the_grant_and_not_without(env, monke
         main(["migrate", "apply", root, "--live", "--config", str(env.account)])
     assert len(env.sent["bp"]) == before, "a locked account must not take writes from a shell"
     assert "connector" in out.getvalue()
+
+
+def test_a_connector_running_old_code_refuses_until_restarted(tmp_path, monkeypatch):
+    monkeypatch.setenv("HELLOBP_STATE_DIR", str(tmp_path / "state"))
+    server = mcp.Server(work_dir=str(tmp_path / "work"))
+    monkeypatch.setattr(mcp, "code_stamp", lambda: "updated-on-disk")
+
+    def call(name, **arguments):
+        reply = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                               "params": {"name": name, "arguments": arguments}})
+        return json.loads(reply["result"]["content"][0]["text"])
+
+    out = call("migration_read", zone="example.com")
+    assert not out["ok"] and "restart the HelloBP connector" in out["error"]
+    status = call("hellobp_status")
+    assert not status["ok"] and "restart" in status["error"] and status["hellobp_version"]

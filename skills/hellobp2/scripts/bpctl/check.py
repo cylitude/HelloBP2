@@ -404,11 +404,20 @@ def check(root: Path, *, catalog=None) -> dict:
         errors.append(f"plan/report.json is not valid JSON: {exc}")
     items = [i for i in (report or {}).get("items") or [] if isinstance(i, dict)]
 
-    # Items: traced, valid, carried by real steps.
+    # Items: decided, traced, valid, carried by real steps.
+    todo = [i for i in items if i.get("status") == "todo"]
+    if todo:
+        names = "; ".join(f"{i.get('ref')} ({str(i.get('feature') or '')[:50]})" if i.get("ref")
+                          else str(i.get("feature"))[:60] for i in todo[:15])
+        errors.append(f"{len(todo)} of {len(items)} report items are still todo — decide each one "
+                      f"(migrated, approximate or not_migrated, with the BytePlus target and steps): {names}"
+                      + (" …" if len(todo) > 15 else ""))
     carried_by = {}
     for n, item in enumerate(items, 1):
         label = f"report item {n} ({str(item.get('feature') or '?')[:60]})"
         status = item.get("status")
+        if status == "todo":
+            continue
         if status not in STATUSES:
             errors.append(f"{label}: status {status!r} is not one of {', '.join(sorted(STATUSES))}")
         if status == "not_migrated" and item.get("reason") not in REASONS:

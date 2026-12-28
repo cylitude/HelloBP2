@@ -263,10 +263,15 @@ def test_extracting_again_moves_the_old_plan_aside(extracted):
     root, _, _ = extracted
     _complete(root)
     (root / "report.md").write_text("old report")
-    summary = extract.Extractor(FakeCF(), root).run("example.com")
+    changed = FakeCF()
+    changed.routes[f"/zones/{ZID}/firewall/ua_rules"] = [{"id": "ua9", "mode": "block",
+                                                         "configuration": {"value": "BadBot"}}]
+    summary = extract.Extractor(changed, root).run("example.com")
+    assert summary["plan_kept"] is False
     archived = root / summary["archived"]
     assert summary["archived"].startswith("archive/")
-    assert (archived / "plan" / "report.json").is_file() and (archived / "report.md").is_file()
+    assert (archived / "plan" / "report.json").is_file() and not (archived / "report.md").exists()
+    assert (archived / "report-ARCHIVED.md").read_text().startswith("> **ARCHIVED — NOT VALID.")
     assert (archived / "inventory.json").is_file()
     assert not (root / "plan").exists() and not (root / "report.md").exists()
     assert (root / "inventory.json").is_file() and (root / "coverage.json").is_file()
@@ -318,3 +323,109 @@ def test_hand_written_inventories_are_not_stamp_checked(tmp_path):
     root.mkdir()
     (root / "inventory.json").write_text(json.dumps({"zone": {"name": "example.com"}}))
     assert check.stale_plan(root) == []
+
+
+# ── the draft: every item starts as todo, the agent decides each one ─────────
+
+def test_draft_lists_every_unit_as_todo_and_check_refuses_it(extracted):
+    from bpctl import draft
+    root, _, _ = extracted
+    out = draft.draft(root)
+    report = json.loads((root / "plan" / "report.json").read_text())
+    units = {u["ref"] for u in check.coverage_units(root)}
+    assert units <= {i["ref"] for i in report["items"]} and out["todo"] == len(report["items"])
+    assert any(i["ref"] == "always_use_https" for i in report["items"]), "a switched-on setting is an item"
+    assert json.loads((root / "plan" / "steps.json").read_text())["steps"] == []
+    result = check.check(root)
+    assert not result["ok"] and "still todo" in result["errors"][0]
+    with pytest.raises(draft.DraftError, match="already exists"):
+        draft.draft(root)
+
+
+def test_update_fills_items_by_ref_until_none_are_todo(extracted):
+    from bpctl import draft
+    root, _, _ = extracted
+    draft.draft(root)
+    refs = [i["ref"] for i in json.loads((root / "plan" / "report.json").read_text())["items"]]
+    out = draft.update_items(root, [{"ref": refs[0], "status": "not_migrated", "reason": "needs_person",
+                                     "why": "x"}, {"ref": "no-such-ref", "status": "migrated"},
+                                    {"ref": refs[1], "colour": "red"}])
+    assert out["updated"] == 1 and out["unknown_refs"] == ["no-such-ref"] and out["refused"]
+    assert out["todo_left"] == len(refs) - 1
+    out = draft.update_items(root, [{"ref": r, "status": "not_migrated", "reason": "needs_person", "why": "x"}
+                                    for r in refs[1:]], stays_on_cloudflare=["DNS"])
+    assert out["ok"] and out["todo_left"] == 0
+    assert check.check(root)["ok"], check.check(root)["errors"]
+
+
+def test_draft_needs_an_extract(tmp_path):
+    from bpctl import draft
+    with pytest.raises(draft.DraftError, match="extract the zone first"):
+        draft.draft(tmp_path)
+
+
+def test_connector_hides_and_refuses_the_archive(tmp_path, monkeypatch):
+    from bpctl import mcp
+    monkeypatch.setenv("HELLOBP_STATE_DIR", str(tmp_path / "state"))
+    server = mcp.Server(work_dir=str(tmp_path / "work"))
+    root = tmp_path / "work" / "migration" / "example.com"
+    (root / "archive" / "20260101-000000").mkdir(parents=True)
+    (root / "archive" / "20260101-000000" / "report-ARCHIVED.md").write_text("old")
+    (root / "inventory.json").write_text("{}")
+
+    def call(arguments):
+        reply = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "migration_read", "arguments": {"zone": "example.com", **arguments}}})
+        return json.loads(reply["result"]["content"][0]["text"])
+
+    listing = call({})
+    assert listing["files"] == ["inventory.json"] and "must not be read" in listing["archive"]
+    out = call({"path": "archive/20260101-000000/report-ARCHIVED.md"})
+    assert not out["ok"] and "superseded" in out["error"]
+
+
+def test_report_names_the_extract_it_came_from(extracted):
+    from bpctl import report
+    root, _, _ = extracted
+    _complete(root)
+    report.render(root)
+    md = (root / "report.md").read_text()
+    assert "Cloudflare read 20" in md and "HelloBP " in md
+
+
+def test_an_unchanged_zone_keeps_its_plan(extracted):
+    root, _, _ = extracted
+    _complete(root)
+    (root / "report.md").write_text("assessment report")
+    summary = extract.Extractor(FakeCF(), root).run("example.com")
+    assert summary["plan_kept"] is True and summary["archived"]
+    assert (root / "plan" / "report.json").is_file() and not (root / "report.md").exists()
+    assert check.check(root)["ok"], check.check(root)["errors"]
+
+
+def test_a_plan_from_another_hellobp_is_not_kept_even_if_the_zone_is_unchanged(extracted):
+    root, _, _ = extracted
+    _complete(root)
+    inv = json.loads((root / "inventory.json").read_text())
+    inv["hellobp_version"] = "2.2.0+0000000000"
+    (root / "inventory.json").write_text(json.dumps(inv))
+    summary = extract.Extractor(FakeCF(), root).run("example.com")
+    assert summary["plan_kept"] is False and not (root / "plan").exists()
+
+
+def test_read_time_stamps_alone_do_not_discard_a_plan(extracted):
+    root, _, _ = extracted
+    _complete(root)
+    stamped = FakeCF()
+    stamped.routes[f"/zones/{ZID}/waiting_rooms"] = [{"id": "wr1", "name": "launch", "host": "shop.example.com",
+                                                      "uploaded_on": "2999-01-01T00:00:00.123Z"}]
+    first = FakeCF()
+    first.routes[f"/zones/{ZID}/waiting_rooms"] = [{"id": "wr1", "name": "launch", "host": "shop.example.com",
+                                                    "uploaded_on": "2998-01-01T00:00:00.456Z"}]
+    root2 = root.parent / "again"
+    extract.Extractor(first, root2).run("example.com")
+    _complete(root2)
+    inv = json.loads((root2 / "inventory.json").read_text())
+    inv["extracted_at"] = "2997-01-01T00:00:00Z"
+    (root2 / "inventory.json").write_text(json.dumps(inv, indent=1) + "\n")
+    assert extract.Extractor(stamped, root2).run("example.com")["plan_kept"] is True

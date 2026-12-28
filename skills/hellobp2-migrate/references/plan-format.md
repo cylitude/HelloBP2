@@ -254,6 +254,14 @@ Never delete a record this migration didn't create.
 
 ## `report.json`
 
+`bpctl migrate draft` (`migration_draft`) starts this file for you: one item
+per unit in `coverage.json` and per switched-on setting, each with
+`"status": "todo"` and a `ref`. Replace every todo with your decision, keeping
+the `ref` — by editing the file or with `bpctl migrate update` /
+`migration_update`, which accept exactly the item fields below. You may merge
+several units into one item (list every ref in `cloudflare_refs`) or split one
+into several. `check` refuses the plan while any item is still todo.
+
 ```json
 {
   "format": "hellobp-report/1",

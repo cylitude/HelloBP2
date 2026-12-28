@@ -23,6 +23,8 @@ Commands:
     bpctl mcp                        run as an MCP server over stdio
     bpctl setup [name]               save and check a customer's keys (you, in a terminal)
     bpctl migrate extract <dir> --zone Z   read a whole Cloudflare zone (reads only)
+    bpctl migrate draft <dir>        start the plan: one todo item per Cloudflare feature
+    bpctl migrate update <dir> --body-file F   record decisions for items, by ref
     bpctl migrate check <dir>        hold the plan to coverage and safety rules
     bpctl migrate apply <dir>        check, preview, then run (--live) an agent-written plan
     bpctl migrate status|report <dir>
@@ -53,7 +55,7 @@ from . import extract as extract_mod
 from .config import account_files, connector_only_in, load_cloudflare_credentials, load_credentials, mask, resolve_live
 from .services import SERVICES, resolve, service_table
 
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 
 # The skill directory: .../skills/hellobp2/, two levels above this module
 # (bpctl/ -> scripts/ -> hellobp2/). Reference files are resolved from here.
@@ -980,10 +982,12 @@ def cmd_migrate_extract(args) -> int:
         return _fail(str(exc), hint="check the token can see this zone: bpctl cf-token which " + args.zone)
     summary.update({"ok": True, "folder": str(root), "inventory": "inventory.json", "coverage": "coverage.json",
                     "byteplus_read": bp is not None,
-                    "next": (f"the earlier plan is in {summary['archived']}/ and must not be reused; "
+                    "next": (f"Cloudflare and BytePlus are unchanged since the plan was written, so it is kept: "
+                             f"`bpctl migrate check {args.dir}`") if summary.get("plan_kept") else
+                            (f"the earlier run is in {summary['archived']}/ and must not be reused; "
                              if summary.get("archived") else "")
-                            + "write a new plan from inventory.json and coverage.json (every coverage unit goes "
-                            f"in the report), then `bpctl migrate check {args.dir}`"})
+                            + f"`bpctl migrate draft {args.dir}`, decide every item, then "
+                            f"`bpctl migrate check {args.dir}`"})
     return _emit(summary)
 
 
@@ -994,6 +998,27 @@ def cmd_migrate(args) -> int:
         root = _migration_root(args.dir)
     except SystemExit as exc:
         return _fail(str(exc))
+
+    if args.step in ("draft", "update"):
+        from . import draft as draft_mod
+        try:
+            if args.step == "draft":
+                result = draft_mod.draft(root)
+                result.pop("refs", None)
+                result["next"] = (f"decide every item: edit {args.dir}/plan/report.json, or "
+                                  f"`bpctl migrate update {args.dir} --body-file decisions.json`; then check")
+            else:
+                if not args.body_file:
+                    return _fail("update needs --body-file with {\"items\": [{\"ref\": ..., \"status\": ...}]}")
+                body = _decode_json(Path(args.body_file).read_text(encoding="utf-8"), "--body-file")
+                items = body.get("items") if isinstance(body, dict) else body
+                result = draft_mod.update_items(root, items,
+                                                hosts=body.get("hosts") if isinstance(body, dict) else None,
+                                                stays_on_cloudflare=body.get("stays_on_cloudflare")
+                                                if isinstance(body, dict) else None)
+        except (draft_mod.DraftError, OSError) as exc:
+            return _fail(str(exc))
+        return _emit(result, code=0 if result["ok"] else 1)
 
     if args.step == "check":
         result = run_check(root)
@@ -1308,7 +1333,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("migrate", parents=[common],
                        help="extract a Cloudflare zone, check and run an agent-written plan, report")
-    p.add_argument("step", choices=["extract", "check", "apply", "status", "verify", "report"])
+    p.add_argument("step", choices=["extract", "draft", "update", "check", "apply", "status", "verify", "report"])
+    p.add_argument("--body-file", help="update: JSON {items: [{ref, status, byteplus, why, steps, ...}]}")
     p.add_argument("dir", help="the migration folder, e.g. migration/example.com")
     p.add_argument("--zone", help="extract: the Cloudflare zone name, e.g. example.com")
     p.add_argument("--live", action="store_true", help="apply: run the previewed plan for real")

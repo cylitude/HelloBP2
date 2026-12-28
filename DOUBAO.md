@@ -228,7 +228,7 @@ In a **new** task (新工作任务):
 | "What CDN domains do I have on BytePlus?" | calls `byteplus_call` `ListCdnDomains` with `all_pages`; lists real domains |
 | "Add CDN domain test.example.com with origin 1.2.3.4." | shows a **preview**, asks you to confirm — and, on preview-only, says it cannot make the change |
 | "What does Cloudflare rate limiting map to on BytePlus?" | WAF `CreateCCRule` |
-| "Assess example.com for a migration to BytePlus." | `migration_extract`, then saves the plan with `migration_save`, fixes what `migration_check` lists until it is clean, calls `migration_preview` and shows a report — creates nothing, and runs no shell commands |
+| "Assess example.com for a migration to BytePlus." | `migration_extract`, `migration_draft`, decides every item with `migration_update` (steps and payloads with `migration_save`), fixes what `migration_check` lists until it is clean, calls `migration_preview`, then `migration_report` and shows that report — creates nothing, and runs no shell commands |
 
 If the agent ever reports a change as done from a preview, or uses a
 `confirm_token` without asking you, stop and report it — that is a skill bug.

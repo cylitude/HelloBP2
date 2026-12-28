@@ -28,6 +28,7 @@ primitives, from the `hellobp2` skill:
 
 ```bash
 bpctl migrate extract migration/<zone> --zone <zone>   # read the whole zone (reads only)
+bpctl migrate draft   migration/<zone>                 # start the plan: one todo item per feature
 bpctl migrate check   migration/<zone>                 # what your plan still gets wrong
 bpctl migrate apply   migration/<zone>                 # check + preview the plan you wrote; --live runs it
 bpctl migrate report  migration/<zone>                 # report.html + report.md
@@ -44,8 +45,10 @@ the connector's tools, and the same plan runner does the live work:
 | CLI | MCP tool |
 |---|---|
 | `bpctl migrate extract migration/<zone> --zone <zone>` | `migration_extract {zone}` |
+| `bpctl migrate draft migration/<zone>` | `migration_draft {zone}` |
 | reading `inventory.json`, `coverage.json`, `raw/…` | `migration_read {zone, path}` (no `path`: list the folder) |
-| writing `plan/…` | `migration_save {zone, path, content}` — one call per file |
+| deciding items in `plan/report.json` | `migration_update {zone, items: [{ref, status, byteplus, why, steps, …}]}` — a batch at a time |
+| writing `plan/steps.json`, `plan/payloads/…` | `migration_save {zone, path, content}` — one call per file |
 | `bpctl migrate check migration/<zone>` | `migration_check {zone}` |
 | `bpctl migrate apply migration/<zone>` | `migration_preview {zone}` |
 | `… --live`, after the user's yes | `migration_apply {zone, confirm_token}` — starts in the background |
@@ -132,24 +135,37 @@ skill's gotchas, "Feature flags"). The extract saves the flags as
    check: it may follow older mapping rules. The extract moves anything already
    in the folder to `archive/<time>/`, and `bpctl migrate check` refuses a plan
    written before the extract or by a different HelloBP version.
-2. **Plan** every feature: [mapping.md](references/mapping.md), with the stage
+2. **Draft**: `bpctl migrate draft migration/<zone>`. It writes
+   `plan/report.json` with one item per coverage unit and switched-on setting,
+   each `"status": "todo"` with its `ref`, and an empty `plan/steps.json`.
+3. **Plan** every item: [mapping.md](references/mapping.md), with the stage
    references for payload shapes: [execute.md](references/execute.md) (policies
    and domains), [ssl.md](references/ssl.md) (certificates), [waf.md](references/waf.md)
-   (security rules). Write `plan/steps.json`, `plan/payloads/` and
-   `plan/report.json` exactly as [plan-format.md](references/plan-format.md)
-   describes. Every write goes in `steps.json`; don't send any of them yourself.
-3. **Check**: `bpctl migrate check migration/<zone>`. It lists, one line each,
-   what the plan still gets wrong — a coverage unit no report item cites, an
+   (security rules). Replace each todo with your decision — status, BytePlus
+   target, why, the steps that carry it — editing `plan/report.json` directly or
+   with `bpctl migrate update migration/<zone> --body-file decisions.json`
+   (`{"items": [{"ref": …, "status": …}]}`), a batch at a time. Write
+   `plan/steps.json` and `plan/payloads/` exactly as
+   [plan-format.md](references/plan-format.md) describes. Several items may
+   share steps; keep each item's `ref`. Every write goes in `steps.json`; don't
+   send any of them yourself.
+4. **Check**: `bpctl migrate check migration/<zone>`. It lists, one line each,
+   what the plan still gets wrong — items still todo, a coverage unit no report item cites, an
    item with no source or no steps, a WAF allow rule with no Cloudflare skip
    behind it, bot classification switched on, an access rule that wouldn't
    apply. **Fix every error and check again until `"ok": true`.** Don't argue
    with it or work around it: each error is a real gap in the report or a
    change the customer didn't have on Cloudflare.
-4. **Preview**: `bpctl migrate apply migration/<zone> --config …`. It runs the
+5. **Preview**: `bpctl migrate apply migration/<zone> --config …`. It runs the
    check again and dry-runs every write. Fix what it reports and preview again
    until `"ok": true`.
-5. **Report**: `bpctl migrate report migration/<zone>`, then open
-   `report.html` for the user (`open` on macOS, `xdg-open` on Linux).
+6. **Report**: `bpctl migrate report migration/<zone>`, then open
+   `report.html` for the user (`open` on macOS, `xdg-open` on Linux). It
+   renders only from a plan that passes the check. **The assessment is that
+   report** — never show a report from an earlier run or from `archive/`, and
+   never write your own summary in its place. If you can't finish the plan, say
+   how many items are still todo. HelloBP moves configuration only: DNS stays on
+   Cloudflare, so don't recommend or plan a cutover unless the user asks.
 
 These questions have defaults; use them rather than asking:
 

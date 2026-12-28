@@ -116,17 +116,37 @@ Rules:
 5. Never ask for, print or echo a credential. hellobp_status shows which account is in use, masked.
 6. Several Cloudflare tokens may be saved under names. Call cloudflare_profiles with the zone to find the one that can see it, then pass that name as `profile` to cloudflare_call. You can choose among saved names only; you cannot add, remove or unlock one.
 7. Before writing a config payload, read hellobp_reference topic "gotchas". For a Cloudflare migration, read topic "migrate" first and follow it; report every feature that cannot carry across.
-8. A Cloudflare migration or assessment, in order — always from the start, even if the zone's folder already holds a plan: migration_extract (reads the whole zone; never read it call by call; it moves any earlier plan to archive/) → read topic "migrate" and its playbooks → write plan/steps.json and plan/report.json with migration_save → migration_check, fix every error it lists, and check again until it is clean → migration_preview → show the user what it will create and get one explicit yes for the whole plan → migration_apply with the token → migration_status until it has finished → migration_report. Never one byteplus_call per step.
+8. A Cloudflare migration or assessment, in order — always from the start, even if the zone's folder already holds a plan or a report: migration_extract (reads the whole zone; never read it call by call; it moves anything earlier to archive/) → migration_draft (one todo item per Cloudflare feature) → read topic "migrate" and its playbooks → decide every item with migration_update, a batch at a time, and write the steps and payloads that carry them with migration_save → migration_check, fix every error it lists, and check again until it is clean → migration_preview → migration_report. For a migration, then show the user what it will create, get one explicit yes for the whole plan, migration_apply with the token, migration_status until it has finished, migration_report again. Never one byteplus_call per step.
+9. An assessment is finished only when migration_report has rendered the report from a plan that passed migration_check in this conversation — show that report. Never show, attach or summarise a report from an earlier run or from archive/, and never read the migration folder with the app's own file tools: only with migration_read. If you cannot finish the plan, say how many items are still todo; don't give an assessment of your own instead.
+10. HelloBP moves configuration only. DNS stays on Cloudflare and traffic is not switched: don't recommend or plan a cutover unless the user explicitly asks for one.
 """
 
 
 READ_THROUGH_CONNECTOR = (
     "You are reading this through the HelloBP connector, so you are in connector mode. Every "
     "`bpctl …` command in this text has a connector tool: bpctl cf → cloudflare_call, bpctl call → "
-    "byteplus_call, bpctl migrate extract → migration_extract, writing migration files → "
+    "byteplus_call, bpctl migrate extract → migration_extract, bpctl migrate draft → migration_draft, "
+    "bpctl migrate update → migration_update, writing migration files → "
     "migration_save, bpctl migrate check → migration_check, bpctl migrate apply → "
     "migration_preview / migration_apply, status → migration_status, verify → migration_verify, report → migration_report. "
     "Use the tools. Do not run bpctl or any other command in a shell for this work.")
+
+
+def code_stamp() -> str:
+    """Names, sizes and modification times of bpctl's code and the skills' text."""
+    here = Path(__file__).resolve().parent
+    files = sorted(here.glob("*.py"))
+    skills = here.parents[2]
+    for skill in ("hellobp2", "hellobp2-migrate"):
+        files += sorted((skills / skill).glob("*.md")) + sorted((skills / skill / "references").glob("*.md"))
+    parts = []
+    for path in files:
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        parts.append(f"{path.name}:{st.st_size}:{st.st_mtime_ns}")
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()
 
 
 def _log(message: str) -> None:
@@ -413,6 +433,35 @@ TOOLS = [
         read_only=False,
     ),
     _tool(
+        "migration_draft",
+        "Start the migration plan",
+        "Right after migration_extract: write plan/report.json with one item per Cloudflare rule, host, "
+        "product, unreadable section and switched-on setting in the extract, each with status \"todo\" "
+        "and its ref, and an empty plan/steps.json. Then decide every item with migration_update. "
+        "Refuses if the plan already exists. Local only.",
+        {"zone": {"type": "string"}},
+        required=("zone",),
+        read_only=False,
+    ),
+    _tool(
+        "migration_update",
+        "Fill in migration plan items",
+        "Record your decision for report items, matched by ref, a batch at a time: status (migrated, "
+        "approximate, not_migrated), byteplus (the BytePlus target), why, reason (for not_migrated), "
+        "steps (ids in plan/steps.json), hosts, differs (for approximate), flag, cloudflare, notes, extra "
+        "cloudflare_refs — the item fields in topic migrate-plan-format. Optionally "
+        "sets the report's hosts list and stays_on_cloudflare. Returns how many items are still todo "
+        "and the next ones. Write steps and payloads with migration_save. Local only.",
+        {"zone": {"type": "string"},
+         "items": {"type": "array", "items": {"type": "object"},
+                   "description": "[{ref, status, byteplus, why, reason?, steps?, hosts?, differs?, flag?}]"},
+         "hosts": {"type": "array", "items": {"type": "object"},
+                   "description": "optional: the report's hosts [{host, origin, policy, steps}]"},
+         "stays_on_cloudflare": {"type": "array", "items": {"type": "string"}}},
+        required=("zone", "items"),
+        read_only=False,
+    ),
+    _tool(
         "migration_check",
         "Check a migration plan",
         "Hold plan/steps.json and plan/report.json to the rules that must not depend on the agent: "
@@ -506,6 +555,7 @@ class Server:
         self.timeout = timeout
         self.protocol = SUPPORTED_PROTOCOLS[0]
         self.confirmations = Confirmations()
+        self._code_at_start = code_stamp()
 
     # Credentials are re-read on every call so an edited account file (for
     # instance, adding "read_only": true) takes effect without a restart.
@@ -596,6 +646,8 @@ class Server:
             "hellobp_reference": self.tool_reference,
             "migration_extract": self.tool_migration_extract,
             "migration_check": self.tool_migration_check,
+            "migration_draft": self.tool_migration_draft,
+            "migration_update": self.tool_migration_update,
             "migration_save": self.tool_migration_save,
             "migration_read": self.tool_migration_read,
             "migration_preview": self.tool_migration_preview,
@@ -606,6 +658,9 @@ class Server:
         }.get(name)
         if handler is None:
             raise _InvalidParams(f"unknown tool: {name}")
+        stale = self._stale_code()
+        if stale and name != "hellobp_status":
+            return self._result({"ok": False, "error": stale})
         try:
             payload = handler(args)
         except SystemExit as exc:  # config.require() reports missing credentials this way
@@ -615,6 +670,14 @@ class Server:
         except (KeyError, ValueError, TypeError) as exc:
             payload = {"ok": False, "error": str(exc).strip("'\"")}
         return self._result(payload)
+
+    def _stale_code(self) -> str | None:
+        """A message if HelloBP's files changed on disk after this server started."""
+        if code_stamp() == self._code_at_start:
+            return None
+        return ("HelloBP was updated on disk after this connector started, so it is still running the "
+                "old code. Ask the person to restart the HelloBP connector (switch it off and on), then "
+                "start again from migration_extract. No tool runs until then.")
 
     def _result(self, payload: dict) -> dict:
         text = json.dumps(guard.strip_private_keys(payload), indent=2, ensure_ascii=False, default=str)
@@ -630,9 +693,13 @@ class Server:
         cf = self._cf_credentials()
         verified, _, _ = probe_mod.load_for(bp)
         from .cli import VERSION
+        from .extract import skill_fingerprint
+        stale = self._stale_code()
         return {
-            "ok": True,
+            "ok": not stale,
+            **({"error": stale} if stale else {}),
             "version": VERSION,
+            "hellobp_version": skill_fingerprint(),
             "policy": self.policy(bp),
             "policy_meaning": {
                 "read-only": "every write is refused",
@@ -964,11 +1031,41 @@ class Server:
         except Exception as exc:          # noqa: BLE001 — report, don't crash the server
             return {"ok": False, "error": str(exc)[:500], "folder": str(root)}
         summary.update({"ok": True, "folder": str(root), "files": ["inventory.json", "coverage.json", "raw/"],
-                        "next": ("the earlier plan is in " + summary["archived"] + "/ and must not be reused; "
+                        "next": "Cloudflare and BytePlus are unchanged since the plan was written, so it is "
+                                "kept: migration_check, then migration_preview and migration_report"
+                        if summary.get("plan_kept") else
+                                ("the earlier run is in " + summary["archived"] + "/ and must not be reused; "
                                  if summary.get("archived") else "")
-                                + "read inventory.json, coverage.json and raw/ with migration_read, read "
-                                "hellobp_reference topic migrate, write a new plan, then migration_check"})
+                                + "migration_draft, then read hellobp_reference topic migrate and decide every "
+                                "item with migration_update; then migration_check"})
         return summary
+
+    def tool_migration_draft(self, args):
+        from . import draft as draft_mod
+        root = self._zone_root(args.get("zone"))
+        try:
+            result = draft_mod.draft(root)
+        except draft_mod.DraftError as exc:
+            return {"ok": False, "error": str(exc)}
+        result.pop("refs", None)
+        result["next"] = ("read hellobp_reference topic migrate (mapping, waf, execute, ssl), then decide every "
+                          "item with migration_update, a batch at a time, writing the steps and payloads that "
+                          "carry them with migration_save; then migration_check")
+        return result
+
+    def tool_migration_update(self, args):
+        from . import draft as draft_mod
+        root = self._zone_root(args.get("zone"))
+        if self._running(root):
+            return {"ok": False, "error": "a live run of this plan is in progress; wait for it to finish"}
+        try:
+            result = draft_mod.update_items(root, args.get("items"), hosts=args.get("hosts"),
+                                            stays_on_cloudflare=args.get("stays_on_cloudflare"))
+        except draft_mod.DraftError as exc:
+            return {"ok": False, "error": str(exc)}
+        result["next"] = ("decide the next todo items with migration_update" if result["todo_left"]
+                          else "every item is decided: migration_check")
+        return result
 
     def tool_migration_check(self, args):
         from . import check as check_mod
@@ -1020,10 +1117,18 @@ class Server:
         if not args.get("path"):
             if not root.is_dir():
                 return {"ok": True, "zone": root.name, "folder": str(root), "files": []}
-            files = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
-            return {"ok": True, "zone": root.name, "folder": str(root), "count": len(files),
-                    "files": files[:2000]}
+            files = sorted(p.relative_to(root).as_posix() for p in root.rglob("*")
+                           if p.is_file() and p.relative_to(root).parts[0] != "archive")
+            out = {"ok": True, "zone": root.name, "folder": str(root), "count": len(files),
+                   "files": files[:2000]}
+            if (root / "archive").is_dir():
+                out["archive"] = ("archive/ holds superseded earlier runs; they are not listed and must "
+                                  "not be read or reused")
+            return out
         path = self._zone_file(root, args["path"])
+        if path.relative_to(root.resolve()).parts[0] == "archive":
+            return {"ok": False, "error": "archive/ holds superseded earlier runs, which must not be used. "
+                                          "Work only from the current extract and plan."}
         if not path.is_file():
             return {"ok": False, "error": f"{args['path']} not found in {root}"}
         if path.stat().st_size > MAX_FILE_BYTES:

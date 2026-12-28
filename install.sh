@@ -243,7 +243,27 @@ install_plugin() {
     fi
     if claude plugin list 2>/dev/null | grep -q "hellobp2@hellobp-marketplace"; then
         runq claude plugin update hellobp2@hellobp-marketplace --scope "$_cs"
-        ok "plugin hellobp2 (updated)"
+        # `update` keeps the cached copy while the version is unchanged. If the
+        # installed copy isn't from this checkout's commit, install it afresh.
+        _head=$(git -C "$REPO" rev-parse HEAD 2>/dev/null || true)
+        _have=$(python3 - "$HOME/.claude/plugins/installed_plugins.json" <<'PYEOF' 2>/dev/null || true
+import json, sys
+try:
+    data = json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit(0)
+for rec in (data.get("plugins") or {}).get("hellobp2@hellobp-marketplace") or []:
+    print(rec.get("gitCommitSha") or "")
+    break
+PYEOF
+)
+        if [ -n "$_head" ] && [ "$_have" != "$_head" ]; then
+            runq claude plugin uninstall hellobp2@hellobp-marketplace --scope "$_cs"
+            runq claude plugin install hellobp2@hellobp-marketplace --scope "$_cs"
+            ok "plugin hellobp2 (reinstalled from ${_head%"${_head#???????}"}: the cached copy was older)"
+        else
+            ok "plugin hellobp2 (up to date)"
+        fi
     else
         runq claude plugin install hellobp2@hellobp-marketplace --scope "$_cs"
         ok "plugin hellobp2 — skills hellobp2, hellobp2-migrate + approval hook"
@@ -398,5 +418,5 @@ say "  2. ${DIM}/hellobp2:assess <zone> <account>${RST}   in Claude Code: what w
 say "  3. ${DIM}/hellobp2:migrate <zone> <account>${RST}  the whole migration, one approval, then report.html"
 say ""
 say "Other agents: \"Use HelloBP to migrate <zone> to BytePlus with account <account>.\""
-say "Check: ${DIM}bpctl --version${RST} → bpctl 2.3.0"
+say "Check: ${DIM}bpctl --version${RST} → bpctl 2.4.0"
 say ""

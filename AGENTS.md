@@ -32,7 +32,7 @@ Otherwise call the script directly — it needs no installation:
 python3 <repo>/skills/hellobp2/scripts/bpctl.py --version
 ```
 
-Expected: `bpctl 2.3.0`. Resolve the path once and reuse it; your working
+Expected: `bpctl 2.4.0`. Resolve the path once and reuse it; your working
 directory is usually the user's project, not this repo.
 
 ## Credentials
@@ -252,7 +252,7 @@ Bundled alongside this file:
 | Stage 2: plan and coverage | `skills/hellobp2-migrate/references/mapping.md` |
 | Stage 3: execute and validate | `skills/hellobp2-migrate/references/execute.md` |
 | Stage 4: certificates | `skills/hellobp2-migrate/references/ssl.md` |
-| Stage 5: DNS cutover | `skills/hellobp2-migrate/references/cutover.md` |
+| Stage 5: DNS cutover — only when the user explicitly asks | `skills/hellobp2-migrate/references/cutover.md` |
 | Stage 6: WAF IP rules | `skills/hellobp2-migrate/references/waf.md` |
 | The plan files `bpctl migrate` runs | `skills/hellobp2-migrate/references/plan-format.md` |
 
@@ -272,16 +272,23 @@ answer:
    (add `--cf-profile <name>` when several Cloudflare tokens are saved) — reads
    the whole zone into `inventory.json`, `raw/` and `coverage.json`. Don't read
    the zone yourself with `bpctl cf`, and never edit these files. Always start
-   here, even when the folder already holds a plan: the extract moves an earlier
-   plan to `archive/`, and you write a new one.
-3. Map every feature and write `migration/<zone>/plan/steps.json`,
-   `plan/payloads/` and `plan/report.json`
+   here, even when the folder already holds a plan or a report: the extract
+   moves everything earlier to `archive/`, and you write a new plan. Never read
+   or reuse anything in `archive/`.
+3. `bpctl migrate draft migration/<zone>` — writes `plan/report.json` with one
+   `"status": "todo"` item per Cloudflare feature, and an empty `plan/steps.json`.
+   Decide every item (status, BytePlus target, why, steps), editing the file or
+   with `bpctl migrate update migration/<zone> --body-file decisions.json`, and
+   write `plan/steps.json` and `plan/payloads/`
    (`skills/hellobp2-migrate/references/plan-format.md`).
-4. `bpctl migrate check migration/<zone>` — fix every error and check again
-   until `"ok": true`. Every unit in `coverage.json` must be cited.
+4. `bpctl migrate check migration/<zone>` — fix every error (items still todo
+   included) and check again until `"ok": true`. Every unit in `coverage.json`
+   must be cited.
 5. `bpctl migrate apply migration/<zone> --config ~/.hellobp/<account>.json` —
    checks again, previews every write; fix until `"ok": true`.
-6. `bpctl migrate report migration/<zone>` → `report.html`, `report.md`.
+6. `bpctl migrate report migration/<zone>` → `report.html`, `report.md`. It
+   renders only from a plan that passes the check, and **that report is the
+   assessment**: never show an earlier one or write your own summary instead.
 7. One summary, one question: "Run the migration now?"
 8. On yes, one command: the same `bpctl migrate apply … --live`. It runs the
    whole plan with readbacks and resumes if interrupted; it writes the final

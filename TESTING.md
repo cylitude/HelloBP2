@@ -917,3 +917,27 @@ Fix, in code, so it holds for every agent:
   to start every assessment from a fresh extract.
 
 6 new tests (243 in all).
+
+### 24.2 No old or cached information anywhere (2.4.0, 2026-12-28)
+
+The second Doubao run, with the stale-plan fix, extracted afresh but then wrote
+no plan: it attached the report.md an earlier run had left in the folder (found
+with Doubao's own file tools before the extract archived it), saying it was
+"a planning reference". Nothing was created. A full audit then found more ways
+old data could survive:
+
+| Where | What was stale | Fix |
+|---|---|---|
+| Migration folder | an earlier report.md/html could be found and shown | the extract archives everything, renames reports `report-ARCHIVED.*` with a red "not valid" banner; the connector hides `archive/` and refuses to read it |
+| Report | rendered from any plan, valid or not | `migrate report` / `migration_report` run the check first; without a live run, a failing plan gets no report and any old report.html/md is removed; the report names the extract it came from (`Cloudflare read <time> · HelloBP <version>`) |
+| Plan writing | the agent wrote ~50 items from nothing, and could stop halfway | `migrate draft` / `migration_draft` starts the plan with one todo item per coverage unit and switched-on setting; `migrate update` / `migration_update` fills items by ref, a batch at a time; check refuses any todo |
+| Assess → migrate | migrate's fresh extract would have discarded the assessment's plan | the plan is kept only when the earlier extract was by the same HelloBP and every raw section, the coverage list and the inventory read back the same (timestamps Cloudflare stamps at read time, such as certificate packs' `uploaded_on`, ignored) |
+| Claude Code plugin | the installed copy was from an old commit, without extract/check, because the version stayed 2.3.0 and `claude plugin update` kept the cache | version 2.4.0; `install.sh` reinstalls when the cached commit differs from HEAD |
+| Running connector | kept serving old code after `git pull` | it records its code at start; if the files change on disk, every tool refuses with "restart the connector" and `hellobp_status` says so |
+| Instructions | assess/migrate commands, AGENTS.md, the skills and DOUBAO.md described the old flow | all describe extract → draft → decide → check → preview → report; the assessment is the rendered report, never an earlier one or the agent's own summary; no cutover advice unless asked |
+
+Live check on the Free-plan test zone (reads only, dev code): extract 67 reads, 53 units →
+draft 71 items → update all → check ok (53/53) → report names its extract →
+second extract with Cloudflare unchanged keeps the plan → check ok.
+
+253 tests.

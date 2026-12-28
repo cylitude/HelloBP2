@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import time
@@ -82,6 +83,49 @@ ZONE_SECTIONS = [
     ("argo_tiered_caching", "/argo/tiered_caching", None, False, True, "Zone Settings:Read"),
 ]
 RETIRED = re.compile(r"(?i)deprecat|no longer (available|supported)|retired|sunset")
+
+
+_ISO = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z?")
+
+
+def _read_time_free(raw: bytes, since: str):
+    """A raw section with the timestamps Cloudflare stamps at read time blanked out.
+
+    Some listings (certificate packs' ``uploaded_on``) carry the time of the
+    request, so two reads of an unchanged zone differ. A timestamp later than
+    the earlier extract can only be such a read-time value or a change whose
+    content shows up elsewhere in the same section, so it is ignored.
+    """
+    def scrub(node):
+        if isinstance(node, dict):
+            return {k: scrub(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [scrub(v) for v in node]
+        if isinstance(node, str) and since and _ISO.fullmatch(node) and node[:19] >= since[:19]:
+            return "<read time>"
+        return node
+    try:
+        return scrub(json.loads(raw))
+    except ValueError:
+        return raw
+
+
+def _mark_superseded(folder: Path) -> None:
+    """Rename an archived report and stamp it, so it can't pass for the current one."""
+    when = time.strftime("%Y-%m-%d %H:%M")
+    notice = (f"ARCHIVED — NOT VALID. Superseded by a new Cloudflare extract on {when}. "
+              "This report came from an earlier run and must not be shown or used as the current "
+              "assessment; the current report is rendered from a new plan.")
+    for name, wrap in (("report.md", lambda t: f"> **{notice}**\n\n{t}"),
+                       ("report.html", lambda t: t.replace(
+                           "<body>", "<body><div style='background:#b00020;color:#fff;padding:14px 18px;"
+                           f"font:600 16px system-ui'>{notice}</div>", 1))):
+        path = folder / name
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        (folder / name.replace("report.", "report-ARCHIVED.")).write_text(wrap(text), encoding="utf-8")
+        path.unlink()
 
 
 def skill_fingerprint() -> str:
@@ -225,7 +269,44 @@ class Extractor:
         dest.mkdir(parents=True)
         for path in old:
             shutil.move(str(path), str(dest / path.name))
+        _mark_superseded(dest)
         return str(dest.relative_to(self.root))
+
+    def _keep_unchanged_plan(self, archived: str) -> bool:
+        """Put the archived plan back if nothing it was built from has changed.
+
+        Kept only when the earlier extract was made by this same HelloBP and
+        every raw section, the coverage list and the inventory (BytePlus state
+        included) read back byte for byte the same. Previews and reports are
+        never kept: they are produced again from the plan.
+        """
+        old = self.root / archived
+        if not (old / "plan" / "report.json").is_file():
+            return False
+        volatile = {"extracted_at", "seconds"}
+        try:
+            then = json.loads((old / "inventory.json").read_text(encoding="utf-8"))
+            now = json.loads((self.root / "inventory.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if {k: v for k, v in then.items() if k not in volatile} != \
+                {k: v for k, v in now.items() if k not in volatile}:
+            return False
+        if (old / "coverage.json").read_bytes() != (self.root / "coverage.json").read_bytes():
+            return False
+        names = lambda d: sorted(p.name for p in d.glob("*.json"))    # noqa: E731
+        if names(old / "raw") != names(self.raw):
+            return False
+        since = then.get("extracted_at") or ""
+        for name in names(self.raw):
+            a, b = (old / "raw" / name).read_bytes(), (self.raw / name).read_bytes()
+            if a != b and _read_time_free(a, since) != _read_time_free(b, since):
+                return False
+        shutil.copytree(old / "plan", self.root / "plan")
+        stamp = time.time()
+        for path in (self.root / "plan").rglob("*"):
+            os.utime(path, (stamp, stamp))
+        return True
 
     # ── the zone ────────────────────────────────────────────────────────────
     def run(self, zone_name: str) -> dict:
@@ -239,8 +320,6 @@ class Extractor:
         zone = zones[0]
         zid = zone["id"]
         archived = self._set_aside()
-        if archived:
-            self.log(f"earlier extract and plan moved to {archived}/ — write a new plan from this extract")
         account_id = (zone.get("account") or {}).get("id")
         self._save("zone", {"ok": True, "path": f"/zones/{zid}", "result": zone})
         self.log(f"zone {zone_name} ({zid}), plan {(zone.get('plan') or {}).get('name')}")
@@ -292,9 +371,13 @@ class Extractor:
             {"format": "hellobp-coverage/1", "zone": zone_name,
              "note": "Every unit here must be cited, by its ref, in some report item's cloudflare_refs.",
              "units": units}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        kept = self._keep_unchanged_plan(archived) if archived else False
+        if archived:
+            self.log(f"plan kept: Cloudflare and BytePlus read back exactly as when it was written"
+                     if kept else f"earlier extract and plan moved to {archived}/ — write a new plan")
         return {"zone": zone_name, "zone_id": zid, "plan": inv["zone"]["plan"], "reads": self.reads,
                 "seconds": inv["seconds"], "errors": self.errors, "notes": len(self.notes),
-                "coverage_units": len(units), "archived": archived,
+                "coverage_units": len(units), "archived": archived, "plan_kept": kept,
                 "hellobp_version": inv["hellobp_version"]}
 
     def _account(self, inv, account_id, zone_name):

@@ -159,7 +159,7 @@ def to_markdown(m: dict) -> str:
              "",
              f"{m.get('source', 'Cloudflare')} → {m.get('target', 'BytePlus')}. "
              + ("Results of the live run." if m["live"] else "Assessment: nothing has been created yet."),
-             f"Rendered {m['rendered']}.",
+             f"Rendered {m['rendered']}." + (f" {m['provenance']}." if m.get("provenance") else ""),
              "",
              f"| {verb} | Approximate | Not migrated | Already on BytePlus |",
              "|---|---|---|---|",
@@ -275,7 +275,8 @@ def to_html(m: dict, created: dict | None = None) -> str:
     parts = [f"<h1>{_e(m.get('zone'))}: Cloudflare → BytePlus</h1>",
              f"<p class='sub'>{_e(m.get('source', 'Cloudflare'))} → {_e(m.get('target', 'BytePlus'))}. "
              + ("Results of the live run" if m["live"] else "Assessment — nothing has been created yet")
-             + f" · rendered {_e(m['rendered'])}</p>",
+             + f" · rendered {_e(m['rendered'])}"
+             + (f" · {_e(m['provenance'])}" if m.get("provenance") else "") + "</p>",
              "<div class='cards'>"]
     if m.get("hosts"):
         label = "hosts live on BytePlus" if m["live"] else "hosts in scope"
@@ -360,9 +361,38 @@ def untraced(report: dict) -> list:
             if not i.get("cloudflare_refs")]
 
 
+def _provenance(root: Path) -> str:
+    try:
+        inv = json.loads((root / "inventory.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not inv.get("extracted_at"):
+        return ""
+    return f"Cloudflare read {inv['extracted_at']} · HelloBP {inv.get('hellobp_version', '?')}"
+
+
 def render(root: Path) -> dict:
+    """Render the report — only from a plan that passes the check.
+
+    Without a live run, a plan that fails the check has no valid report: any
+    report.html/report.md left in the folder is removed, so an old one can't be
+    shown in its place. After a live run the report is still rendered (it is
+    the record of what happened), with the check's errors at the top.
+    """
+    from .check import check as run_check
     report, state = load(root)
+    checked = run_check(root)
+    live_run = bool(state and state.get("live"))
+    if not checked["ok"] and not live_run:
+        for name in ("report.html", "report.md"):
+            (root / name).unlink(missing_ok=True)
+        raise ReportError("the plan does not pass the check, so there is no valid report yet — fix these, "
+                          "then check again and render: " + " | ".join(checked["errors"][:5]))
     merged = merge(report, state)
+    merged["provenance"] = _provenance(root)
+    if not checked["ok"]:
+        merged["warnings"] = [f"The plan no longer passes the check: {e}" for e in checked["errors"][:5]] \
+            + list(merged.get("warnings") or [])
     merged["_steps"] = list(((state or {}).get("steps") or {}).values())
     created = _results(root, state)
     html_path, md_path = root / "report.html", root / "report.md"

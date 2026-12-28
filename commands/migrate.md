@@ -14,8 +14,10 @@ Follow the skill's "The run" section exactly:
    ready, stop and tell the user to run `bpctl setup <account>` in their
    terminal. If it lists areas it can't read, tell the user which permission
    to add and that those areas will be reported "not read" — then carry on.
-2. Extract with `bpctl migrate extract migration/<zone> --zone <zone>`, plan
-   (write `plan/steps.json`, `plan/payloads/`, `plan/report.json`), run
+2. Extract with `bpctl migrate extract migration/<zone> --zone <zone>`. If it
+   says the plan is kept (nothing changed since an assessment), go straight to
+   the check. Otherwise draft (`bpctl migrate draft migration/<zone>`), decide
+   every item and write `plan/steps.json` and `plan/payloads/`, run
    `bpctl migrate check migration/<zone>` and fix what it lists until it is
    clean, preview with `bpctl migrate apply migration/<zone>`, render the assessment
    with `bpctl migrate report migration/<zone>` — without asking questions the

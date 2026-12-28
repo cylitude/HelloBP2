@@ -174,8 +174,10 @@ def test_cli_live_refuses_an_unpreviewed_plan_and_destructive_steps(tmp_path, ca
 
 
 def test_report_moves_failed_items_out_of_migrated(tmp_path):
-    items = [{"feature": "Always Use HTTPS", "hosts": ["all"], "status": "migrated", "steps": ["001"]},
-             {"feature": "Waiting Room", "status": "not_migrated", "reason": "cloudflare_only", "why": "no product"}]
+    items = [{"feature": "Always Use HTTPS", "hosts": ["all"], "status": "migrated", "steps": ["001"],
+              "cloudflare_refs": ["always_use_https"]},
+             {"feature": "Waiting Room", "status": "not_migrated", "reason": "cloudflare_only", "why": "no product",
+              "cloudflare_refs": ["waiting_rooms"]}]
     write_plan(tmp_path, [POLICY], report_items=items, hosts=[{"host": "a.example.com", "steps": ["001"]}])
     # Before a run: an assessment.
     out = report.render(tmp_path)
@@ -227,12 +229,27 @@ def test_empty_plan_previews_and_reports(tmp_path):
     assert out["ok"] and out["counts"].get("previewed", 0) == 0
 
 
-def test_report_names_items_without_cloudflare_refs(tmp_path):
+def test_no_report_from_a_plan_that_fails_the_check(tmp_path):
     write_plan(tmp_path, [], report_items=[
-        {"feature": "traced", "status": "migrated", "cloudflare_refs": ["min_tls_version"]},
+        {"feature": "traced", "status": "migrated", "byteplus": "nothing to set — default",
+         "cloudflare_refs": ["min_tls_version"]},
         {"feature": "untraced", "status": "not_migrated", "reason": "needs_person"}])
+    (tmp_path / "report.md").write_text("an old report")
+    with pytest.raises(report.ReportError, match="cloudflare_refs"):
+        report.render(tmp_path)
+    assert not (tmp_path / "report.md").exists(), "an old report must not stay in place of a valid one"
+
+
+def test_a_live_run_is_still_reported_with_the_checks_errors_on_top(tmp_path):
+    write_plan(tmp_path, [], report_items=[
+        {"feature": "traced", "status": "migrated", "byteplus": "nothing to set — default",
+         "cloudflare_refs": ["min_tls_version"]},
+        {"feature": "untraced", "status": "not_migrated", "reason": "needs_person"}])
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / "state.json").write_text(json.dumps({"live": True, "steps": {}}))
     out = report.render(tmp_path)
     assert out["untraced_items"] == ["untraced"] and "cloudflare_refs" in out["warning"]
+    assert "no longer passes the check" in (tmp_path / "report.md").read_text()
 
 
 def test_report_counts_already_there_on_its_own(tmp_path):
