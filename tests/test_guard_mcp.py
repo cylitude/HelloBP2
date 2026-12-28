@@ -239,8 +239,8 @@ def test_protocol_plumbing(env):
     tools = server.handle({"jsonrpc": "2.0", "id": 6, "method": "tools/list"})["result"]["tools"]
     assert {t["name"] for t in tools} == {"hellobp_status", "byteplus_catalog", "byteplus_call",
                                           "cloudflare_call", "cloudflare_profiles", "hellobp_reference",
-                                          "migration_save", "migration_read", "migration_preview",
-                                          "migration_apply", "migration_status", "migration_report"}
+                                          "migration_extract", "migration_check", "migration_save", "migration_read", "migration_preview",
+                                          "migration_apply", "migration_status", "migration_verify", "migration_report"}
     # No tool lets the agent pick the account or arm writes.
     for tool in tools:
         props = set(tool["inputSchema"]["properties"])
@@ -491,11 +491,20 @@ def _mig_server(env, monkeypatch, *, real=False, **flags):
             main(argv[2:])
         return json.loads(out.getvalue())
 
-    def spawn_cli(argv, run_dir):
+    def spawn_cli(argv, run_dir, grant=None):
+        # As a separate process would be: not the connector, holding only
+        # the grant the connector handed it.
+        from bpctl import guard
         run_dir.mkdir(parents=True, exist_ok=True)
         out = io.StringIO()
-        with redirect_stdout(out):
-            main(argv[2:])
+        monkeypatch.setattr(guard, "_connector_process", False)
+        if grant:
+            monkeypatch.setenv(guard.GRANT_ENV, grant)
+        try:
+            with redirect_stdout(out):
+                main(argv[2:])
+        finally:
+            guard._connector_process = True     # back in the connector
         (run_dir / "apply-result.json").write_text(out.getvalue())
         return 999999  # finished: the result file is what status goes by
 
@@ -576,6 +585,19 @@ def test_migration_runs_once_on_one_yes_and_only_the_previewed_plan(env, monkeyp
     report, _ = _call(server, "migration_report", zone=ZONE)
     assert report["ok"] and "markdown_text" in report
 
+    sent_before = list(env.sent["bp"])
+    verified, _ = _call(server, "migration_verify", zone=ZONE)
+    assert verified["zone"] == ZONE and "drift" in verified, verified
+    assert all(a.startswith(("Describe", "List", "Get", "Query", "Check"))
+               for a in _bp_actions(env)[len(sent_before):]), "verify must only read"
+
+
+def test_migration_verify_needs_a_live_run(env, monkeypatch):
+    server = _mig_server(env, monkeypatch, allow_live=True)
+    _save_plan(server)
+    out, _ = _call(server, "migration_verify", zone=ZONE)
+    assert not out["ok"] and "not been run live" in out["error"]
+
 
 def test_migration_token_dies_when_the_plan_changes(env, monkeypatch):
     server = _mig_server(env, monkeypatch, allow_live=True)
@@ -625,3 +647,85 @@ def test_migration_real_child_process_end_to_end(env, monkeypatch):
             break
         time.sleep(0.2)
     assert status["running"] is False and status.get("finished_ok") is True, status
+
+
+# ── connector-only lock: "live_writes": "connector" ──────────────────────────
+
+def test_connector_only_account_refuses_cli_writes_to_both_clouds(env):
+    """An agent with a shell next to the connector runs bpctl itself: for a
+    locked account that changes nothing, on BytePlus or on Cloudflare."""
+    env.set_account(live_writes="connector")
+    bp = Client(load_credentials(config_path=str(env.account)), live=True)
+    with pytest.raises(BytePlusError) as info:
+        bp.call("cdn", "AddCdnDomain", {"Domain": "x.example.com"})
+    assert info.value.code == "WriteBlocked" and "connector" in str(info.value)
+    cf = CloudflareClient(load_cloudflare_credentials(config_path=str(env.account)), live=True)
+    with pytest.raises(CloudflareError, match="connector"):
+        cf.call("POST", "/zones/z/dns_records", body={"type": "TXT"})
+    assert env.sent == {"bp": [], "cf": []} and env.audit_lines() == []
+    bp.call("cdn", "ListCdnDomains")          # reads are untouched
+    assert len(env.sent["bp"]) == 1
+
+
+def test_connector_only_account_still_writes_through_the_connector(env):
+    env.set_account(live_writes="connector")
+    server = _server(env, allow_live=True)
+    status, _ = _call(server, "hellobp_status")
+    assert status["cli_locked_to_connector"] is True
+    args = dict(service="dns", action="CreateRecord", body={"ZID": 9, "Host": "www", "Type": "A"})
+    preview, _ = _call(server, "byteplus_call", **args)
+    done, _ = _call(server, "byteplus_call", confirm_token=preview["confirm_token"], **args)
+    assert done["ok"] and len(env.sent["bp"]) == 1
+
+
+def test_connector_only_cloudflare_profile_is_locked_without_an_account_file(env):
+    """`bpctl cf --cf-profile acme ... --live` needs no account file, so the
+    lock lives on the saved profile too."""
+    from bpctl import cftokens
+    cftokens.put("acme", CF_TOKEN)
+    cftokens.update("acme", connector_only=True)
+    creds = load_cloudflare_credentials(profile="acme")
+    assert creds.connector_only
+    with pytest.raises(CloudflareError, match="connector"):
+        CloudflareClient(creds, live=True).call("POST", "/zones/z/dns_records", body={"type": "TXT"})
+    assert env.sent["cf"] == []
+
+
+def test_connector_grant_is_single_use_and_bound_to_the_plan(env):
+    from bpctl import guard
+    scope = {"folder": "/w/migration/example.com", "plan_sha256": "abc"}
+    assert guard.redeem_grant("", scope) is False
+    assert guard.redeem_grant(guard.issue_grant(scope), {**scope, "plan_sha256": "other"}) is False
+    assert guard.redeem_grant(guard.issue_grant(scope, ttl=-1), scope) is False
+    assert not guard.in_connector_process()
+    token = guard.issue_grant(scope)
+    assert guard.redeem_grant(token, scope) is True and guard.in_connector_process()
+    assert guard.redeem_grant(token, scope) is False          # used up
+
+
+def test_connector_only_migration_runs_with_the_grant_and_not_without(env, monkeypatch):
+    env.set_account(live_writes="connector")
+    server = _mig_server(env, monkeypatch, allow_live=True)
+    _save_plan(server)
+    preview, _ = _call(server, "migration_preview", zone=ZONE)
+    started, _ = _call(server, "migration_apply", zone=ZONE, confirm_token=preview["confirm_token"])
+    assert started["ok"], started
+    assert _bp_actions(env) == ["CreateServiceTemplate", "LockTemplate"]
+    assert {line["surface"] for line in env.audit_lines()} == {"mcp"}   # the connector's run
+
+    # The same plan run by hand, as an agent's shell would: refused.
+    from contextlib import redirect_stdout
+    from bpctl import guard
+    from bpctl.cli import main
+    monkeypatch.setattr(guard, "_connector_process", False)
+    _save_plan(server, [{"id": "001", "what": "x", "service": "cdn", "action": "CreateServiceTemplate",
+                         "body": {"Title": "by-hand"}}])
+    root = str(env.tmp / "work" / "migration" / ZONE)
+    with redirect_stdout(io.StringIO()):
+        main(["migrate", "apply", root, "--config", str(env.account)])
+    before = len(env.sent["bp"])
+    out = io.StringIO()
+    with redirect_stdout(out):
+        main(["migrate", "apply", root, "--live", "--config", str(env.account)])
+    assert len(env.sent["bp"]) == before, "a locked account must not take writes from a shell"
+    assert "connector" in out.getvalue()

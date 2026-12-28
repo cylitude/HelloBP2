@@ -1,0 +1,253 @@
+"""
+`bpctl migrate extract` (the zone read in code) and `bpctl migrate check` (the
+plan held to coverage and safety rules).
+
+Offline: Cloudflare is a fake that serves a small zone from a dict. The checker
+is exercised the way an agent meets it — a plan that drops something, widens
+access or names no source is refused with a line saying what to fix.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "hellobp2" / "scripts"))
+
+from bpctl import check, extract  # noqa: E402
+from bpctl.cloudflare import CloudflareError  # noqa: E402
+
+ZID, ACCT = "z" * 32, "a" * 32
+RULE_BLOCK = {"id": "r-block-1", "description": "Shop SH-W01 block bad paths", "action": "block",
+              "expression": '(http.request.uri.path contains "/wp-admin")'}
+RULE_SKIP = {"id": "r-skip-2", "description": "Partner allow", "action": "skip",
+             "expression": "(ip.src eq 198.51.100.7)"}
+CACHE_RULE = {"id": "r-cache-3", "description": "static long cache", "action": "set_cache_settings",
+              "expression": '(http.host eq "static.example.com")'}
+
+
+class FakeCF:
+    """Answers GETs like Cloudflare from `routes`: path → result, or an exception."""
+
+    def __init__(self):
+        self.calls = []
+        self.routes = {
+            "/zones": [{"id": ZID, "name": "example.com", "status": "active", "plan": {"name": "Pro Website"},
+                        "account": {"id": ACCT}, "name_servers": ["a.ns"]}],
+            f"/zones/{ZID}/dns_records": "PAGED",
+            f"/zones/{ZID}/settings/ssl": {"id": "ssl", "value": "full"},
+            f"/zones/{ZID}/settings": [{"id": "always_use_https", "value": "on"},
+                                       {"id": "min_tls_version", "value": "1.2"}],
+            f"/zones/{ZID}/pagerules": CloudflareError("Page Rules endpoint does not support account owned tokens",
+                                                       status=400, code=1011),
+            f"/zones/{ZID}/firewall/rules": CloudflareError("this API is deprecated", status=400),
+            f"/zones/{ZID}/firewall/access_rules/rules": [
+                {"id": "ar1", "mode": "block", "configuration": {"target": "ip", "value": "203.0.113.9"}}],
+            f"/zones/{ZID}/firewall/ua_rules": [],
+            f"/zones/{ZID}/firewall/lockdowns": [],
+            f"/zones/{ZID}/rulesets": [],
+            f"/zones/{ZID}/rulesets/phases/http_request_firewall_custom/entrypoint": {"rules": [RULE_BLOCK, RULE_SKIP]},
+            f"/zones/{ZID}/rulesets/phases/http_request_cache_settings/entrypoint": {"rules": [CACHE_RULE]},
+            f"/zones/{ZID}/waiting_rooms": [{"id": "wr1", "name": "launch", "host": "shop.example.com"}],
+            f"/zones/{ZID}/logpush/jobs": [{"id": 7, "name": "http",
+                                            "destination_conf": "s3://bucket/p?access-key-id=AK&secret-access-key=SK"}],
+            f"/zones/{ZID}/email/routing": {"enabled": True},
+            f"/zones/{ZID}/email/routing/rules": [{"tag": "er1", "name": "forward"}],
+            f"/accounts/{ACCT}/rules/lists": [{"id": "l1", "name": "partners", "kind": "ip"}],
+            f"/accounts/{ACCT}/rules/lists/l1/items": [{"ip": "198.51.100.0/24"}],
+        }
+
+    def call(self, method, path, *, params=None, body=None):
+        assert method == "GET", "the extract must only read"
+        self.calls.append((path, dict(params or {})))
+        route = self.routes.get(path, CloudflareError("not found", status=404))
+        if isinstance(route, Exception):
+            raise route
+        if route == "PAGED":
+            page = int((params or {}).get("page", 1))
+            rows = [{"id": "d1", "type": "A", "name": "shop.example.com", "content": "192.0.2.1", "proxied": True},
+                    {"id": "d2", "type": "A", "name": "mail.example.com", "content": "192.0.2.2", "proxied": False}] \
+                if page == 1 else [{"id": "d3", "type": "CNAME", "name": "static.example.com",
+                                    "content": "origin.example.net", "proxied": True}]
+            return type("R", (), {"body": {"result": rows, "result_info": {"page": page, "total_pages": 2}}})()
+        return type("R", (), {"body": {"result": route}})()
+
+
+@pytest.fixture
+def extracted(tmp_path):
+    root = tmp_path / "example.com"
+    cf = FakeCF()
+    summary = extract.Extractor(cf, root).run("example.com")
+    return root, cf, summary
+
+
+def test_extract_reads_every_section_and_sorts_the_failures(extracted):
+    root, cf, summary = extracted
+    inv = json.loads((root / "inventory.json").read_text())
+    assert inv["extracted_by"] == "bpctl migrate extract"
+    assert inv["zone"]["id"] == ZID and inv["zone"]["plan"] == "Pro Website"
+    assert inv["ssl_mode"] == "full" and inv["zone_settings"]["by_id"]["min_tls_version"] == "1.2"
+    dns = json.loads((root / inv["dns_records"]).read_text())["result"]
+    assert [r["id"] for r in dns] == ["d1", "d2", "d3"], "both pages of DNS records"
+    # Every ruleset phase was asked for, at its entrypoint.
+    asked = {p for p, _ in cf.calls}
+    for phase in extract.PHASES:
+        assert f"/zones/{ZID}/rulesets/phases/{phase}/entrypoint" in asked
+    # A 1011 on page rules is an error with the fix; a retired API and a 404 are notes.
+    assert any("page_rules" in e and "user-owned token" in e for e in summary["errors"])
+    assert any("firewall_rules" in n and "retired" in n for n in inv["notes"])
+    assert any("http_ratelimit: no rules" == n for n in inv["notes"])
+    # Account lists keep their items.
+    lists = json.loads((root / inv["account_lists"]).read_text())["result"]
+    assert lists[0]["items"] == [{"ip": "198.51.100.0/24"}]
+
+
+def test_extract_never_writes_logpush_credentials(extracted):
+    root, _, _ = extracted
+    everything = "".join(p.read_text() for p in root.rglob("*.json"))
+    assert "secret-access-key" not in everything and "access-key-id" not in everything
+    jobs = json.loads((root / "raw" / "logpush_jobs.json").read_text())["result"]
+    assert jobs[0]["destination_conf"] == "s3://bucket/p"
+
+
+def test_coverage_lists_what_the_report_must_cite(extracted):
+    root, _, _ = extracted
+    units = {(u["kind"], u["ref"]) for u in json.loads((root / "coverage.json").read_text())["units"]}
+    for expected in [("rule", "r-block-1"), ("rule", "r-skip-2"), ("rule", "r-cache-3"),
+                     ("IP access rule", "ar1"), ("waiting room", "wr1"), ("Logpush job", "7"),
+                     ("host", "shop.example.com"), ("host", "static.example.com"),
+                     ("product", "email_routing"), ("not read", "page_rules")]:
+        assert expected in units, expected
+    assert ("host", "mail.example.com") not in units, "DNS-only records are not CDN hosts"
+
+
+# ── the checker ──────────────────────────────────────────────────────────────
+
+def _plan(root, steps, items, **report):
+    (root / "plan").mkdir(exist_ok=True)
+    (root / "plan" / "steps.json").write_text(json.dumps(
+        {"format": "hellobp-plan/1", "zone": "example.com", "cloudflare": {"zone_id": ZID}, "steps": steps}))
+    (root / "plan" / "report.json").write_text(json.dumps(
+        {"format": "hellobp-report/1", "zone": "example.com", "items": items, **report}))
+
+
+POLICY = {"id": "001", "what": "policy", "stage": "policies", "service": "cdn", "action": "CreateServiceTemplate",
+          "body": {"Title": "p"}}
+COMPLETE = [
+    {"feature": "Hosts", "status": "migrated", "steps": ["001"], "hosts": ["shop.example.com", "static.example.com"],
+     "cloudflare_refs": ["shop.example.com", "static.example.com"]},
+    {"feature": "Always Use HTTPS", "status": "migrated", "steps": ["001"], "cloudflare_refs": ["always_use_https"]},
+    {"feature": "Block /wp-admin", "status": "migrated", "steps": ["001"], "cloudflare_refs": ["SH-W01"]},
+    {"feature": "Partner skip", "status": "not_migrated", "reason": "needs_person", "cloudflare_refs": ["r-skip-2"]},
+    {"feature": "Static cache", "status": "migrated", "steps": ["001"],
+     "cloudflare_refs": ["http_request_cache_settings r-cache-3"]},
+    {"feature": "IP block 203.0.113.9", "status": "migrated", "steps": ["001"], "cloudflare_refs": ["203.0.113.9"]},
+    {"feature": "Waiting Room", "status": "not_migrated", "reason": "cloudflare_only", "cloudflare_refs": ["waiting_rooms"]},
+    {"feature": "Logpush", "status": "not_migrated", "reason": "needs_person", "cloudflare_refs": ["logpush 7"]},
+    {"feature": "Page Rules", "status": "not_migrated", "reason": "not_read", "cloudflare_refs": ["Page Rules API"]},
+]
+
+
+def test_a_complete_plan_passes(extracted):
+    root, _, _ = extracted
+    _plan(root, [POLICY], COMPLETE, stays_on_cloudflare=["DNS", "Email Routing (2 rules)"])
+    result = check.check(root)
+    assert result["ok"], result["errors"]
+    assert result["coverage"]["missing"] == 0
+
+
+def test_a_dropped_rule_is_named_with_the_ref_to_cite(extracted):
+    root, _, _ = extracted
+    items = [i for i in COMPLETE if i["feature"] != "Block /wp-admin"]
+    _plan(root, [POLICY], items, stays_on_cloudflare=["Email Routing"])
+    result = check.check(root)
+    assert not result["ok"]
+    assert any("SH-W01" in e and "'r-block-1'" in e for e in result["errors"]), result["errors"]
+
+
+def test_items_need_a_source_a_valid_status_and_real_steps(extracted):
+    root, _, _ = extracted
+    bad = [{"feature": "x", "status": "migrated", "cloudflare_refs": ["always_use_https"]},
+           {"feature": "v", "status": "migrated", "cloudflare_refs": ["min_tls_version"],
+            "byteplus": "nothing to set — BytePlus has no such check"},
+           {"feature": "y", "status": "done", "steps": ["001"]},
+           {"feature": "z", "status": "approximate", "steps": ["999"], "cloudflare_refs": ["min_tls_version"]},
+           {"feature": "w", "status": "not_migrated", "cloudflare_refs": ["waiting_rooms"]}]
+    _plan(root, [POLICY], COMPLETE + bad, stays_on_cloudflare=["Email Routing"])
+    errors = "\n".join(check.check(root)["errors"])
+    assert "(x): migrated but names no steps" in errors and "(v)" not in errors
+    assert "(y): status 'done'" in errors and "(y): no cloudflare_refs" in errors
+    assert "(z): step '999' is not in steps.json" in errors
+    assert "(w): not_migrated needs a reason" in errors
+
+
+def test_a_waf_allow_rule_needs_a_cloudflare_skip_behind_it(extracted):
+    root, _, _ = extracted
+    allow = {"id": "050", "what": "allow", "stage": "waf", "service": "waf", "action": "CreateAclRule",
+             "region": "byteplus-global", "body": {"AclType": "Allow", "Name": "a"}}
+    widened = COMPLETE + [{"feature": "allow", "status": "migrated", "steps": ["050"],
+                           "cloudflare_refs": ["always_use_https"]}]
+    _plan(root, [POLICY, allow], widened, stays_on_cloudflare=["Email Routing"])
+    assert any("step 050: a WAF allow rule" in e for e in check.check(root)["errors"])
+
+    grounded = COMPLETE + [{"feature": "Partner skip", "status": "approximate", "steps": ["050"],
+                            "cloudflare_refs": ["Partner allow"]}]
+    _plan(root, [POLICY, allow], grounded, stays_on_cloudflare=["Email Routing"])
+    assert check.check(root)["ok"], check.check(root)["errors"]
+
+
+def test_unsafe_payloads_are_refused(extracted):
+    root, _, _ = extracted
+    bot = {"id": "060", "what": "bot", "stage": "waf", "service": "waf", "action": "UpdateWafServiceControl",
+           "body": {"Host": "shop.example.com", "SystemBotEnable": 1}}
+    acl = {"id": "061", "what": "ip", "stage": "policies", "service": "cdn", "action": "UpdateServiceTemplate",
+           "body": {"IpAccessRule": {"Switch": True, "FilterType": "blacklist", "Filters": ["203.0.113.9"]}}}
+    redirect = {"id": "062", "what": "r", "stage": "policies", "service": "cdn", "action": "UpdateServiceTemplate",
+                "body": {"HttpForcedRedirect": {"Switch": True}}}
+    _plan(root, [POLICY, bot, acl, redirect], COMPLETE, stays_on_cloudflare=["Email Routing"])
+    result = check.check(root)
+    errors = "\n".join(result["errors"])
+    assert "step 060: turns on BytePlus bot classification" in errors
+    assert "step 061: IpAccessRule uses FilterType/Filters" in errors
+    assert any("step 062: HttpForcedRedirect" in w for w in result["warnings"])
+
+
+def test_apply_refuses_to_preview_a_plan_that_fails_the_check(extracted, capsys):
+    from bpctl.cli import main
+    root, _, _ = extracted
+    _plan(root, [POLICY], COMPLETE[:2])
+    code = main(["migrate", "apply", str(root)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1 and not out["ok"] and "nothing was previewed or sent" in out["error"]
+    assert any("not in the report" in e for e in out["errors"])
+    assert not (root / "preview").exists()
+
+
+def test_a_plan_without_an_inventory_is_only_warned(tmp_path):
+    root = tmp_path / "teardown"
+    root.mkdir()
+    _plan(root, [POLICY], [])
+    result = check.check(root)
+    assert result["ok"] and any("no inventory.json" in w for w in result["warnings"])
+
+
+def test_connector_extract_files_cannot_be_edited(tmp_path, monkeypatch):
+    from bpctl import mcp
+    monkeypatch.setenv("HELLOBP_STATE_DIR", str(tmp_path / "state"))
+    server = mcp.Server(work_dir=str(tmp_path / "work"))
+    root = tmp_path / "work" / "migration" / "example.com"
+    root.mkdir(parents=True)
+    (root / "inventory.json").write_text(json.dumps({"extracted_by": "bpctl migrate extract"}))
+
+    def save(path):
+        reply = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "migration_save", "arguments": {"zone": "example.com", "path": path, "content": {}}}})
+        return json.loads(reply["result"]["content"][0]["text"])
+
+    for path in ("inventory.json", "coverage.json", "raw/dns_records.json"):
+        out = save(path)
+        assert not out["ok"] and "migration_extract" in out["error"], path
+    assert save("plan/report.json")["ok"]

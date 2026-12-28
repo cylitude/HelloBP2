@@ -53,8 +53,8 @@ API is unavailable means there are none to read there — note it and carry on.
 | Condition | Result |
 |---|---|
 | target `ip`, `ip_range` or `ip6`, mode `block` | **Block** |
-| target `ip`, `ip_range` or `ip6`, mode `whitelist` (Cloudflare's name for allow) | **Allow** |
-| mode `challenge`, `js_challenge`, `managed_challenge` | not an ACL — **WAF bot rule**, Approximate — one `CreateCustomBotConfig` per proxied host (these rules are zone-wide), `Action` `js` (`js_challenge`, `managed_challenge`) or `captcha` (`challenge`), conditions OR'ed: one address `ObjType 12` / `Opretar 2`, a country `Opretar 25`, an ASN `Opretar 28` (see "Per-host conditions and challenges"). An IP **range** has no verified bot-rule operator: report it Manual |
+| target `ip`, `ip_range` or `ip6`, mode `whitelist` (Cloudflare's name for allow) | **Allow** — report it **migrated** when no Cloudflare block or challenge rule covers any of its addresses (see "Overlapping allow and block"); CDN-level deny lists that don't include the address don't make it differ. Approximate only when the overlap check had to change something |
+| mode `challenge`, `js_challenge`, `managed_challenge` | not an ACL — **WAF bot rule**, Approximate — one `CreateCustomBotConfig` per proxied host (these rules are zone-wide), `Action` `js` (`js_challenge`, `managed_challenge`) or `captcha` (`challenge`), conditions OR'ed: one address `ObjType 12` / `Opretar 2`, a country `Opretar 25`, an ASN `Opretar 28` (see "Per-host conditions and challenges"). An IP **range** goes in an IP group (`AddIpGroup`) and the condition is `Opretar 23` with the group id **as a string** (verified 2026-12-28) |
 | target `country`, mode `block` | not an IP list — CDN `AreaAccessRule` deny (mapping.md, country codes), or WAF `UpdateAreaBlockRule` when the domain is in WAF |
 | target `country`, mode `whitelist` | **never** an `AreaAccessRule` allow (that blocks every other country). WAF `CreateAclRule` with `AclType: "Allow"`, `IpAddType: 4`, `IpLocationCountry: ["SG"]`. Codes from `GetAreaBlockInfo`. **But** it also lets through every blocked IP or ASN located in that country, which Cloudflare didn't — see "Overlapping allow and block" |
 | target `asn` | not an IP list — a WAF custom rule (`AccurateGroup`, operator 28 = ASN) |
@@ -434,6 +434,8 @@ host and action. Conditions are OR'ed (`Logic: 2`) or AND'ed (`Logic: 1`):
   | `http.request.method` | `request.method` | 2 | 2 equals (`"POST"`) |
   | `ip.src` (one address) | `request.header.clientip` | 12 | 2 equals |
   | `ip.src.country` | `request.header.clientip` | 12 | 25 IP location (2-letter code) |
+  | `not ip.src.country in {"SG" "MY" …}` | `request.header.clientip` | 12 | 26 not in IP location — **one condition per country**, all AND'ed (`Logic: 1`) with the rule's other tests (verified 2026-12-28). A comma list in one value is stored too, but whether it is read as several countries is undocumented: don't use it |
+  | `ip.src in {192.0.2.0/24}` (a range) | `request.header.clientip` | 12 | 23 in IP group — `ValueString` is the `IpGroupId` as a string (`"6926"`; an integer is refused with `decode error`); create the group first with `AddIpGroup` (verified 2026-12-28). `Opretar 2` with a CIDR is stored, but "equal to" a range is undocumented: don't use it |
   | `ip.src.asnum` | `request.header.clientip` | 12 | 28 in ASN (number as a string) |
   | `http.request.headers["x-name"]` | `request.header.x-name` | 14 | 5 not equal — **access rules only**, see below |
   | `cf.bot_management.ja3_hash` (Enterprise Bot Management) | `request.ja3-hash` | 23 | 2 equals — checked live 2026-12-27, `byteplus-global` only |
@@ -482,8 +484,14 @@ host and action. Conditions are OR'ed (`Logic: 2`) or AND'ed (`Logic: 1`):
   in a `CreateAclRule` with `Advanced: 1` and `"AccurateGroup": {"Logic": 1,
   "AccurateRules": [...]}`, the path in `Url`, and `IpAddType: 3`,
   `IpList: ["0.0.0.0/0", "::/0"]`. As a bot rule it is answered OK and never
-  stored. Whether a request without the header counts as "not equal" is
-  undocumented — say so in the report.
+  stored (re-checked 2026-12-28, with a regex too). Whether a request without
+  the header counts as "not equal" is undocumented — say so in the report.
+- **A rule on a header being absent** (`not any(len(http.request.headers["x"][*]) > 0)`,
+  `not http.request.headers["x"]` …) has no verified form: there is no
+  "header exists" operator, a bot rule with the header is never stored, and an
+  empty-value regex can't tell missing from empty. Report it `not_migrated`
+  (`needs_person`), naming an access rule that blocks the path unless the
+  header has the expected value as the suggestion.
 - `cf.client.bot` (verified bots) has no equivalent: a rule that exempts them
   becomes stricter (Approximate); a rule that *targets* them is manual.
 - **`ListCustomBotConfig` can answer `InternalError` for a host** while

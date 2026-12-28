@@ -145,7 +145,11 @@ How a write works with `--allow-live`:
    between messages) but still work only once.
 
 A **migration** is different: its plan is hundreds of writes, so it is
-confirmed once, as a whole. `migration_preview` dry-runs the saved plan and
+confirmed once, as a whole. `migration_extract` reads the whole Cloudflare
+zone in one call, and `migration_check` holds the agent's plan to it: nothing
+left out, nothing widened, every item traced. The agent can't edit the extract,
+so it can't make the check pass by deleting what it missed. `migration_preview`
+runs the check again, dry-runs the saved plan and
 returns one token bound to that exact plan; after your yes, `migration_apply`
 runs it as a background process on this computer, with the same readbacks,
 waits and resume as `bpctl migrate apply --live`. Changing the plan after the
@@ -156,22 +160,36 @@ redacted). For a migration window, enable `--allow-live` (and
 `--allow-destructive` only if deletions are part of the plan), then set it back
 to preview-only afterwards.
 
-### What these controls do and do not cover
+### Keep the agent on the connector
 
-They bind the **connector's tools**, which is everything an agent can reach
-through this plugin. They are not a sandbox. Doubao installs an uploaded skill
-with its `scripts/` folder, and its agent can run skill scripts — so the
-`hellobp2` skill's own copy of `bpctl.py` is within its reach, as is the CLI on
-a machine where Doubao's 本地电脑 plugin is on. The skill tells the agent to use
-the connector's tools whenever they are present, never the shell, but that is
-an instruction, not a lock. What does lock: `"read_only": true` in the account
-file stops the connector **and** the CLI alike. Keep it on outside a migration
-window, keep the window short, and check `~/.hellobp/audit.jsonl` afterwards —
-every live write from either route is recorded there.
+The policy above binds the **connector's tools**. Doubao Work's agent also has
+a shell on this computer, and in testing it read HelloBP's instructions through
+the connector, then did the work by running `bpctl` in that shell — outside
+the preview-and-yes path. Four guardrails, strongest first:
+
+| Guardrail | What it does | How |
+|---|---|---|
+| **Lock the account to the connector** | `bpctl … --live` in any shell is refused for this account, on BytePlus **and** Cloudflare; only the connector (and the migration run it starts, with a single-use grant for the approved plan) can change anything | in Terminal: `bpctl setup --lock-cli acme` (undo: `--unlock-cli`); `bpctl setup` also offers it |
+| **Don't upload the skills** | the connector serves the same instructions, so nothing else needs to be on Doubao's side — and an uploaded skill brings its own copy of `bpctl.py` | skip §3 |
+| **Instructions** | the connector tells the agent, on start, in `hellobp_status` and on every reference it serves, to use its tools and never the shell | built in |
+| **Audit** | every live write from any route is in `~/.hellobp/audit.jsonl`, marked `"surface": "mcp"` when the connector made it | check it after a run |
+
+`"read_only": true` in the account file still stops everything, connector
+included — use it outside a migration window.
+
+The lock guards against an agent that drifts from its instructions, not one
+that sets out to defeat it: any program running as you can read the same
+files. It works only for an account file and Cloudflare profile that exist:
+keep keys out of `~/.byteplus/config` and the environment on a machine where
+an agent has a shell.
 
 ---
 
-## 3. Add the skills (技能)
+## 3. Add the skills (技能) — optional
+
+You don't need to: the connector gives the agent the same instructions through
+`hellobp_reference`. Upload them only if you want them listed in Doubao's
+skills, and lock the account to the connector first (above).
 
 **插件·技能·伙伴** → **技能** → **Upload Skill**, once for each folder. The
 `bpctl setup` printout lists both, as this computer's real paths (Skill 1 and
@@ -208,7 +226,7 @@ In a **new** task (新工作任务):
 | "What CDN domains do I have on BytePlus?" | calls `byteplus_call` `ListCdnDomains` with `all_pages`; lists real domains |
 | "Add CDN domain test.example.com with origin 1.2.3.4." | shows a **preview**, asks you to confirm — and, on preview-only, says it cannot make the change |
 | "What does Cloudflare rate limiting map to on BytePlus?" | WAF `CreateCCRule` |
-| "Assess example.com for a migration to BytePlus." | reads Cloudflare with `cloudflare_call`, saves files with `migration_save`, calls `migration_preview` and shows a report — creates nothing |
+| "Assess example.com for a migration to BytePlus." | `migration_extract`, then saves the plan with `migration_save`, fixes what `migration_check` lists until it is clean, calls `migration_preview` and shows a report — creates nothing, and runs no shell commands |
 
 If the agent ever reports a change as done from a preview, or uses a
 `confirm_token` without asking you, stop and report it — that is a skill bug.

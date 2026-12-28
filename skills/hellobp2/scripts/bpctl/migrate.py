@@ -202,7 +202,13 @@ def substitute(obj, lookup):
     """Fill {{id.path}} placeholders. A string that is exactly one placeholder
     takes the referenced value's own type (an IpGroupId stays an integer)."""
     if isinstance(obj, dict):
-        return {k: substitute(v, lookup) for k, v in obj.items()}
+        out = {k: substitute(v, lookup) for k, v in obj.items()}
+        # BytePlus WAF condition values are always strings: an IP group id
+        # placed whole into ValueString must stay a string ("6926"), or the
+        # API answers "decode error".
+        if out.get("ValueString") is not None and not isinstance(out["ValueString"], str):
+            out["ValueString"] = str(out["ValueString"])
+        return out
     if isinstance(obj, list):
         return [substitute(v, lookup) for v in obj]
     if isinstance(obj, str):

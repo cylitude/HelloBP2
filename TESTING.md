@@ -841,3 +841,52 @@ access), connector preview-only, on the synthetic Enterprise zone of §23.
 
 Not covered: Doubao Work itself, and a live run through `migration_apply`
 (covered offline by the tests, including one real detached process).
+
+## 24. Same result from any agent: extract, check and certification (2026-12-28)
+
+The Cloudflare read and a plan checker moved into code, so the agent only does
+the mapping:
+
+- `bpctl migrate extract` / MCP `migration_extract` reads every section (about
+  70 GETs) into `raw/`, `inventory.json` and `coverage.json`, a list of every
+  Cloudflare rule, entry, product and proxied host that must be accounted for.
+- `bpctl migrate check` / MCP `migration_check` refuses a plan that leaves a
+  coverage unit uncited, lacks statuses, reasons, refs or steps, widens access
+  (a WAF allow with no Cloudflare skip behind it, `SystemBotEnable` on) or uses
+  an access-rule shape BytePlus ignores. `migrate apply` runs it first, preview
+  and live.
+- A connector-only lock (`bpctl setup --lock-cli <name>`) refuses CLI live
+  writes, so an agent with a shell can't change anything behind the connector.
+
+Certification: fresh agents, subscription only, BytePlus read-only, graded
+against fixed answer keys.
+
+| Path | Zone | Result | Plan check |
+|---|---|---|---|
+| Connector only (MCP), after the fixes below | realistic Free zone | **69/69** | clean, 53/53 units |
+| Claude Code (CLI), after the fixes below | realistic Free zone | **68/69** (one zone setting reported inside a host's item) | clean, 53/53 units |
+| Connector only (MCP) | synthetic Enterprise zone | 67/77 exact, 10 partly, 0 wrong, 0 missing | clean, 66/66 |
+| Claude Code (CLI) | synthetic Enterprise zone | 63/77 exact, 13 partly, 1 wrong, 0 missing | clean, 66/66 |
+
+"Partly" rows are one Cloudflare rule split into several report items (a cache
+rule's TTL migrated, its Cache Reserve part not). The one wrong row (removing
+`Server`) is now settled in mapping.md.
+
+Live WAF probe (throwaway host behind WAF, every rule read back, then
+everything deleted): "not in these countries" works as one `Opretar 26`
+condition per country, AND'ed; an IP range works as an IP group with
+`Opretar 23` and the group id as a string (an integer is refused); a condition
+on a header being absent has no form — a header condition on a bot rule is
+answered OK and never stored. The runner now keeps `ValueString` a string.
+
+Playbook fixes from the differences: a fixed prefix added to the path is a
+policy origin rewrite (migrated); several folders stay policy cache rules; a
+rule switching off a feature BytePlus lacks is migrated with nothing to set; an
+allow with no overlapping block is migrated; WebSocket on is two items
+(WebSocket migrated, HTTP/2 approximate). Rules Engine rules stay approximate
+until the edge test confirms rule order.
+
+Parity fixes found on review: the connector gained `migration_verify` (the
+drift check the CLI already had), and AGENTS.md — the guide for Codex and other
+shell agents — now has the extract and check steps. Not yet certified: Doubao
+Work on this flow, Codex. The edge test has no connector tool yet.

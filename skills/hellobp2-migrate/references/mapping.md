@@ -116,6 +116,7 @@ BytePlus target, and never drop any part of it.
 | hosts `and http.request.uri.path eq "/x"` | **hosts + exact path** — redirects and rewrites only |
 | `http.request.uri.path eq "/x"` alone | **exact path**, zone-wide — redirects and rewrites only |
 | hosts or zone-wide `and starts_with(http.request.uri.path, "/dir/")` | **hosts + folder** — cache rules only |
+| hosts or zone-wide `and (starts_with(path, "/a/") or starts_with(path, "/b/") …)` | **hosts + folders** — cache rules only: one policy cache rule per folder, same action. Not the Rules Engine |
 | hosts or zone-wide `and http.request.uri.path.extension in {"jpg" "png"}` (or `eq`) | **hosts + file type** — cache rules only |
 | hosts `and http.response.content_type.media_type in {…}` (or `eq`) | **hosts + content type** — compression rules only |
 | anything else: other fields, `contains`, `wildcard`, `matches`, `starts_with`, `not`, functions, cookies, headers, country, User-Agent, response fields | **conditional** |
@@ -174,7 +175,7 @@ off), that host gets its own encryption policy. Full payload in `execute.md`.
 |---|---|
 | `min_tls_version` | `HTTPS.TlsVersion` — every version from the minimum up, lowercase: `1.0` → `["tlsv1.0","tlsv1.1","tlsv1.2","tlsv1.3"]`, `1.1` → from `tlsv1.1`, `1.2` → `["tlsv1.2","tlsv1.3"]`, `1.3` → `["tlsv1.3"]`. **Never wider than Cloudflare** — that's a security downgrade |
 | `tls_1_3` off | drop `tlsv1.3` from that list |
-| `websockets` on | `HTTPS.HTTP2: false` — WebSocket needs an HTTP/1.1 Upgrade |
+| `websockets` on | `HTTPS.HTTP2: false` — WebSocket needs an HTTP/1.1 Upgrade. Report **two** items: WebSocket **migrated** (it works as on Cloudflare), and HTTP/2 **approximate**, citing `http2`: visitors to those hosts get HTTP/1.1 or HTTP/3 instead of HTTP/2 |
 | `websockets` off | `HTTPS.HTTP2: true` |
 | `http3` on | `Quic: {"Switch": true}` |
 | `always_use_https` on | `HTTPS.ForcedRedirect: {"EnableForcedRedirect": true, "StatusCode": "301"}` |
@@ -212,7 +213,7 @@ policy — never in the delivery policy. **Don't use `HttpForcedRedirect`** for
 | Operation | BytePlus instance |
 |---|---|
 | `set` with a `value` | `{"Action": "set", "Key": name, "ValueType": "constant", "Value": value}` |
-| `remove` | `{"Action": "delete", "Key": name}` |
+| `remove` | `{"Action": "delete", "Key": name}` — **migrated**. Removing `Server` (or `Date`) removes the origin's copy on both: each edge then adds its own, Cloudflare `cloudflare`, BytePlus its own name, so that's no difference to report |
 | `add` (append another copy, e.g. a second `Set-Cookie`) | **manual** — `set` would replace the origin's header |
 | `set` with an `expression` (a value from a field) | the client IP, URI, query, scheme and host have BytePlus header variables (`${client_ip}`, `${uri}`, `${args}`, `${scheme}`, `${http_host}`) — **Approximate**, read it back. Anything else, including **country** (`ip.geoip.country`), has no variable: Edge Functions (end of this file) or **manual** |
 
@@ -272,7 +273,8 @@ Cloudflare rule preserves the query string (`preserve_query_string: true`).
 | static `uri.path.value`, scope exact path or hosts + exact path (`http.request.uri.path eq "/a"`) | **auto** — `RewriteType: "rewrite_path"`, `SourcePath: "^/a$"`, `TargetPath: "/b"`, on the matching policies |
 | static path with any other scope | **manual** — the match can't be expressed as one regex safely |
 | `uri.path.expression` with `wildcard_replace` or `regex_replace` | **auto** — the policy's `OriginRewrite` takes a regex: `wildcard_replace(path, "/legacy/*", "/${1}")` is `SourcePath: "^/legacy/(.*)$"`, `TargetPath: "/$1"`. Keep the rule's host scope (own policy) |
-| `uri.path.expression` with other functions (`concat`, `lower`, values from fields…) | **manual** — the Rules Engine has no origin-path action |
+| `uri.path.expression` `concat("<literal>", http.request.uri.path)` (a fixed prefix added in front of the path) | **auto** — `SourcePath: "^(/.*)$"`, `TargetPath: "<literal>$1"`; when the rule also tests a path prefix (`starts_with(path, "/v1/")`), put it in the regex: `^(/v1/.*)$` → `/api$1`. Same request reaches the origin: report **migrated**, not approximate |
+| `uri.path.expression` with other functions (`lower`, values from fields, `concat` of anything but a literal and the path…) | **manual** — the Rules Engine has no origin-path action |
 | `uri.query` (static or dynamic), alone or with a path | **manual** — Rules Engine. Report it; don't drop it |
 
 `SourcePath` is a regular expression, so escape regex characters in the literal
@@ -418,6 +420,16 @@ whole rule is **manual**: Rules Engine, condition recreated.
 | `ssl` | `OriginProtocol` on the matching policy |
 | `hotlink_protection` | **automatic, in the host's delivery policy:** `RefererAccessRule: {"Switch": true, "RuleType": "allow", "Referers": ["<zone>", "*.<zone>"], "AllowEmpty": true}` (Cloudflare lets requests with no Referer through). Approximate: Cloudflare checks image types only, BytePlus every file. Accepted live |
 | `security_level`, `bic` | WAF bot / CC protection |
+
+**A rule that turns a feature *off* that BytePlus doesn't have** (`bic` off,
+`rocket_loader`, `email_obfuscation`, `polish`, `mirage`, `automatic_https_rewrites`,
+`fonts` off, `security_level` `essentially_off`…) needs nothing on BytePlus:
+those hosts already behave as the rule asks. Report the rule **migrated**, with
+`byteplus: "nothing to set — BytePlus has no <feature>"` and no steps
+(`steps: []` is allowed for this). Report the zone-wide feature that is still
+*on* for the other hosts as its own item (`no_equivalent`). The same goes for a
+setting that is **off** on Cloudflare when it is also off by default on
+BytePlus (e.g. `hotlink_protection` off): migrated, nothing to set.
 | `rocket_loader`, `email_obfuscation`, `automatic_https_rewrites`, `opportunistic_encryption`, `server_side_excludes`, `fonts`, `disable_zaraz`, `disable_rum`, `polish`, `mirage` | unsupported — no equivalent |
 
 ### More policy fields that close gaps

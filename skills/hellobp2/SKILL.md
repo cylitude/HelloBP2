@@ -21,7 +21,10 @@ allowed-tools: Bash(bpctl *) Bash(python3 /*scripts/bpctl.py *) Read Grep Glob W
   `migration_save` / `_read` / `_preview` / `_apply` / `_status` / `_report`
   for running a migration plan) — present in Doubao Work, Claude
   Desktop, Cursor and other MCP clients when the HelloBP connector is installed.
-  **If you have these tools, use them, not the shell.** Start with
+  **If you have these tools, use them for everything, and never run `bpctl` or
+  any other command in a shell for HelloBP work** — not to read, preview or
+  write files. The shell skips the operator's controls; an account locked to
+  the connector (`"live_writes": "connector"`) refuses it. Start with
   `hellobp_status`: it says which account is in use and what the connector may
   do. The account and the write policy are set by whoever configured the
   connector — you cannot change them, so never try to work around a refusal.

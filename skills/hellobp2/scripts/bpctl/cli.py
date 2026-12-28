@@ -22,7 +22,9 @@ Commands:
     bpctl catalog <service>          list documented actions for a service
     bpctl mcp                        run as an MCP server over stdio
     bpctl setup [name]               save and check a customer's keys (you, in a terminal)
-    bpctl migrate apply <dir>        preview, then run (--live) an agent-written plan
+    bpctl migrate extract <dir> --zone Z   read a whole Cloudflare zone (reads only)
+    bpctl migrate check <dir>        hold the plan to coverage and safety rules
+    bpctl migrate apply <dir>        check, preview, then run (--live) an agent-written plan
     bpctl migrate status|report <dir>
 
 Mapping a Cloudflare zone is the agent's job — the procedure lives in the
@@ -35,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -45,7 +48,9 @@ from .cloudflare import CloudflareClient, CloudflareError
 from . import cftokens
 from . import migrate as migrate_mod
 from . import report as report_mod
-from .config import account_files, load_cloudflare_credentials, load_credentials, mask, resolve_live
+from . import check as check_mod
+from . import extract as extract_mod
+from .config import account_files, connector_only_in, load_cloudflare_credentials, load_credentials, mask, resolve_live
 from .services import SERVICES, resolve, service_table
 
 VERSION = "2.3.0"
@@ -197,6 +202,7 @@ def cmd_whoami(args) -> int:
                 "sources": credentials.sources,
                 "verified": bool(verified),
                 "read_only": guard.env_read_only() or credentials.read_only,
+                "connector_only": credentials.connector_only,
                 "audit_log": str(guard.audit_path()),
             }
         )
@@ -231,6 +237,9 @@ def cmd_whoami(args) -> int:
         print("  ⚠️  LIVE — write actions will really execute")
     else:
         print("  dry-run — reads run live, writes are simulated (use --live to arm)")
+    if credentials.connector_only or cf.connector_only:
+        where = credentials.connector_only_source or cf.connector_only_source
+        print(f"  🔌 CONNECTOR-ONLY — live writes only through the HelloBP connector ({where})")
     print(f"  audit log: {guard.audit_path()}")
     print()
     print("Verified facts")
@@ -650,6 +659,7 @@ def connector_fields(name: str) -> dict:
     skills = [str(skills_dir / s) for s in ("hellobp2", "hellobp2-migrate")]
     return {"server_name": f"hellobp2-{name}", "transport": "STDIO", "command": command,
             "args": args, "env": {}, "skills": skills,
+            "cli_locked": connector_only_in(json.loads(account_path(name).read_text(encoding="utf-8"))),
             "write_policy": "preview-only; add the parameter --allow-live for a migration window",
             "mcp_json": {"mcpServers": {f"hellobp2-{name}": {"command": command, "args": args}}}}
 
@@ -677,10 +687,15 @@ def _connector_text(name: str) -> str:
             "--allow-live\n"
             + head("Environment variables") + "leave empty\n"
             "\nThen Save.\n"
-            "\nDoubao Work → 插件·技能·伙伴 → 技能 → Upload Skill — once for each folder.\n"
-            "In the folder picker press Cmd-Shift-G and paste the path.\n"
-            + head("Skill 1") + f"{c['skills'][0]}\n"
-            + head("Skill 2") + f"{c['skills'][1]}\n"
+            + ("\n🔌 This account is locked to the connector: an agent can't make changes by running\n"
+               "   bpctl in a shell, only through the connector, with your yes.\n" if c["cli_locked"] else
+               f"\nRecommended for Doubao Work: lock this account to the connector, so an agent can't\n"
+               f"make changes by running bpctl in a shell. In Terminal:  bpctl setup --lock-cli {name}\n")
+            + "\nNo skill upload is needed: the connector gives the agent HelloBP's instructions\n"
+            "itself. (To upload them anyway — 技能 → Upload Skill, once per folder — lock the\n"
+            "account first: an uploaded skill brings its own copy of bpctl.)\n"
+            + head("Skill 1 (optional)") + f"{c['skills'][0]}\n"
+            + head("Skill 2 (optional)") + f"{c['skills'][1]}\n"
             "\nIn a new task, ask: \"What can the HelloBP connector do right now?\"\n"
             f"Other MCP apps: `bpctl setup --connector {name} --json` gives the same as JSON.\n")
 
@@ -793,7 +808,38 @@ def _print_readiness(r: dict, write) -> None:
             write("    Until then those are reported as 'not read', never as 'nothing configured'.\n")
 
 
+def set_connector_lock(name: str, locked: bool) -> list:
+    """Lock (or unlock) account <name> to the connector: its account file and
+    its Cloudflare profile, if one is saved under the same name."""
+    path = account_path(name)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if locked:
+        data["live_writes"] = guard.CONNECTOR_ONLY_VALUE
+    else:
+        data.pop("live_writes", None)
+    _write_account(path, data)
+    changed = [str(path)]
+    if cftokens.info(name):
+        cftokens.update(name, connector_only=locked)
+        changed.append(f"Cloudflare profile {name}")
+    return changed
+
+
 def cmd_setup(args) -> int:
+    if args.lock_cli or args.unlock_cli:
+        try:
+            name = cftokens.check_name(args.name or "")
+            tty = cftokens.require_owner("Locking or unlocking an account")
+        except cftokens.ProfileError as exc:
+            return _fail(str(exc), hint="The account's owner runs `bpctl setup --lock-cli <name>` in Terminal.")
+        tty.close()
+        if not account_path(name).exists():
+            return _fail(f"no account file {account_path(name)}", hint=f"Run `bpctl setup {name}` first.")
+        changed = set_connector_lock(name, bool(args.lock_cli))
+        state = ("locked: only the HelloBP connector can make changes" if args.lock_cli
+                 else "unlocked: the bpctl CLI can make changes again (with --live)")
+        sys.stdout.write(f"{name} {state}.\nUpdated: {', '.join(changed)}\n")
+        return 0
     if args.connector:
         try:
             name = cftokens.check_name(args.name or "")
@@ -848,7 +894,7 @@ def cmd_setup(args) -> int:
                 return 1
             region = ask("     Region", "singapore")
             old = json.loads(path.read_text()) if path.exists() else {}
-            _write_account(path, {**{k: v for k, v in old.items() if k == "read_only"},
+            _write_account(path, {**{k: v for k, v in old.items() if k in ("read_only", "live_writes")},
                                   "access_key": ak, "secret_key": sk, "region": region})
             write(f"     Saved to {path} (only you can read it).\n")
 
@@ -876,6 +922,14 @@ def cmd_setup(args) -> int:
         _print_readiness(result, write)
         ready = result["byteplus"].get("ok") and result["cloudflare"].get("ok")
         if ready:
+            locked = connector_only_in(json.loads(path.read_text(encoding="utf-8")))
+            answer = ask("\nWill an app like Doubao Work use this account through the HelloBP connector?\n"
+                         "If so, lock it: then only the connector — preview first, your yes — can make\n"
+                         "changes, and an agent running bpctl in a shell cannot. (Claude Code users: n.)\n"
+                         "Lock it to the connector? (y/n)", "y" if locked else "n")
+            if answer.lower().startswith("y") != locked:
+                set_connector_lock(name, not locked)
+                write("     Locked to the connector.\n" if not locked else "     Unlocked.\n")
             zone = next((z["zone"] for z in result["cloudflare"]["zones"] if z["ready"]), "<zone>")
             write("\nReady. Next, tell your agent:\n"
                   f"  Claude Code:  /hellobp2:migrate {zone} {name}\n"
@@ -897,11 +951,53 @@ def _migration_root(raw: str) -> Path:
     return root
 
 
+def _catalog_names(service: str) -> set:
+    return {a.get("name") for a in (load_catalog(service) or {}).get("actions") or []}
+
+
+def run_check(root: Path) -> dict:
+    return check_mod.check(root, catalog=_catalog_names)
+
+
+def cmd_migrate_extract(args) -> int:
+    """Stage 1 in code: read the whole Cloudflare zone into the folder."""
+    if not args.zone:
+        return _fail("extract needs --zone example.com")
+    root = Path(args.dir).expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    cf_creds = load_cloudflare_credentials(config_path=args.config, profile=args.cf_profile)
+    if cf_creds.problem:
+        return _fail(cf_creds.problem)
+    cf = CloudflareClient(cf_creds, live=False, timeout=args.timeout or 20)
+    bp = None
+    credentials = _credentials(args)
+    if credentials.complete:
+        bp = _client(args, credentials)
+    extractor = extract_mod.Extractor(cf, root, bp=bp, log=lambda m: print(m, file=sys.stderr, flush=True))
+    try:
+        summary = extractor.run(args.zone)
+    except (extract_mod.ExtractError, CloudflareError) as exc:
+        return _fail(str(exc), hint="check the token can see this zone: bpctl cf-token which " + args.zone)
+    summary.update({"ok": True, "folder": str(root), "inventory": "inventory.json", "coverage": "coverage.json",
+                    "byteplus_read": bp is not None,
+                    "next": "plan from inventory.json and coverage.json (every coverage unit goes in the report), "
+                            f"then `bpctl migrate check {args.dir}`"})
+    return _emit(summary)
+
+
 def cmd_migrate(args) -> int:
+    if args.step == "extract":
+        return cmd_migrate_extract(args)
     try:
         root = _migration_root(args.dir)
     except SystemExit as exc:
         return _fail(str(exc))
+
+    if args.step == "check":
+        result = run_check(root)
+        result["next"] = (f"bpctl migrate apply {args.dir}" if result["ok"]
+                          else "fix each error in plan/ and run check again")
+        return _emit(result, code=0 if result["ok"] else 1)
 
     if args.step == "report":
         try:
@@ -935,7 +1031,22 @@ def cmd_migrate(args) -> int:
         return _fail(f"this plan deletes, stops or unbinds things (steps {', '.join(summary['destructive_steps'][:10])}).",
                      hint="Teardown plans need --allow-destructive, and you to approve it.")
     digest = migrate_mod.plan_digest(plan)
+    if args.step == "apply":
+        # The checker runs before every preview and live run: a plan that drops
+        # Cloudflare config, widens access or names no source never runs.
+        checked = run_check(root)
+        if not checked["ok"]:
+            return _emit({"ok": False, "error": f"the plan check found {len(checked['errors'])} problem(s); "
+                                                "nothing was previewed or sent",
+                          "errors": checked["errors"], "warnings": checked["warnings"],
+                          "coverage": checked["coverage"],
+                          "hint": "fix each one in plan/, then run the same command again"}, code=1)
     if live:
+        # A run started by the connector carries a single-use grant for this
+        # exact plan; it lets a connector-only account accept the writes.
+        grant = os.environ.pop(guard.GRANT_ENV, "")
+        if grant:
+            guard.redeem_grant(grant, {"folder": str(root), "plan_sha256": digest})
         preview = root / "preview" / "state.json"
         prior = json.loads(preview.read_text()) if preview.exists() else {}
         if prior.get("plan_sha256") != digest:
@@ -977,6 +1088,8 @@ def cmd_migrate(args) -> int:
           f"{', ' + str(summary['waits']) + ' waits' if summary['waits'] else ''}", file=sys.stderr, flush=True)
     result = runner.run(only=only, retry_failed=args.retry_failed)
     result["plan"] = summary
+    if args.step == "apply":
+        result["check"] = {"warnings": checked["warnings"], "coverage": checked["coverage"]}
     if not live:
         result["next"] = f"bpctl migrate apply {args.dir} --live" if result["ok"] else "fix the failed steps and preview again"
     else:
@@ -1184,14 +1297,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--check", action="store_true",
                    help="only re-run the read-only checks for a saved account (agents may run this)")
     p.add_argument("--zone", help="with --check: also try every read a migration of this zone needs")
+    p.add_argument("--lock-cli", action="store_true",
+                   help="only the HelloBP connector may make changes for this account (you, in a terminal)")
+    p.add_argument("--unlock-cli", action="store_true", help="undo --lock-cli (you, in a terminal)")
     p.add_argument("--connector", action="store_true",
                    help="print the Doubao Work / MCP connector fields for a saved account (no secrets)")
     p.set_defaults(func=cmd_setup)
 
     p = sub.add_parser("migrate", parents=[common],
-                       help="run an agent-written migration plan: apply (preview, or --live), status, report")
-    p.add_argument("step", choices=["apply", "status", "verify", "report"])
+                       help="extract a Cloudflare zone, check and run an agent-written plan, report")
+    p.add_argument("step", choices=["extract", "check", "apply", "status", "verify", "report"])
     p.add_argument("dir", help="the migration folder, e.g. migration/example.com")
+    p.add_argument("--zone", help="extract: the Cloudflare zone name, e.g. example.com")
     p.add_argument("--live", action="store_true", help="apply: run the previewed plan for real")
     p.add_argument("--only", help="apply: only these step ids, comma-separated")
     p.add_argument("--retry-failed", action="store_true", help="apply --live: run failed and skipped steps again")

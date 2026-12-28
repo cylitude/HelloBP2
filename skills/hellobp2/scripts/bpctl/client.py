@@ -248,7 +248,7 @@ class Client:
         audit = None
         if write:
             audit = {
-                "surface": self.surface,
+                "surface": "mcp" if self.surface == "cli" and guard.in_connector_process() else self.surface,
                 "service": spec.key,
                 "action": action,
                 "account": guard.account_label(self.credentials),

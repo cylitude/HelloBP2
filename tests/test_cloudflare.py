@@ -203,4 +203,5 @@ def test_setup_prints_connector_fields_for_this_machine(tmp_path, monkeypatch, c
     for s in c["skills"]:
         assert (Path(s) / "SKILL.md").is_file() and f"\n{s}\n" in out
 
+    assert "bpctl setup --lock-cli acme" in out          # unlocked: the printout says how to lock
     assert cli.main(["setup", "--connector", "nobody"]) == 1

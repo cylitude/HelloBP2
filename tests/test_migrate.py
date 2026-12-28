@@ -64,6 +64,7 @@ LOCK = {"id": "002", "what": "lock", "service": "cdn", "action": "LockTemplate",
 
 def test_placeholders_keep_types_and_fill_strings():
     look = {"a.x": 7, "a.y": "s"}.__getitem__
+    assert migrate.substitute({"ValueString": "{{a.x}}"}, look) == {"ValueString": str(look("a.x"))}
     assert migrate.substitute({"n": "{{a.x}}", "t": "id-{{a.y}}", "l": ["{{a.x}}"]}, look) == \
         {"n": 7, "t": "id-s", "l": [7]}
 

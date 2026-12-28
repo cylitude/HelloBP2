@@ -45,12 +45,12 @@ flowchart TB
     CF[("Cloudflare zone<br/>DNS, settings, rules, WAF")]
     subgraph PLAN["Plan — nothing is changed"]
         direction LR
-        E["1 · Extract<br/>read the whole zone"] --> P["2 · Plan<br/>map every feature"] --> V["3 · Preview<br/>every change, dry run"]
+        E["1 · Extract<br/>whole zone, in code"] --> P["2 · Plan<br/>the agent maps each feature"] --> K["3 · Check<br/>nothing dropped, nothing widened"] --> V["4 · Preview<br/>every change, dry run"]
     end
     A{{"Operator approves — once"}}
     subgraph RUN["Run"]
         direction LR
-        X["4 · Apply<br/>policies, domains, certificates,<br/>Rules Engine, WAF"] --> C["5 · Verify<br/>read back policies and rules"] --> R[["report.html<br/>report.md"]]
+        X["5 · Apply<br/>policies, domains, certificates,<br/>Rules Engine, WAF"] --> C["6 · Verify<br/>read back policies and rules"] --> R[["report.html<br/>report.md"]]
     end
     BP[("BytePlus account")]
     CF --> PLAN --> A --> RUN --> BP
@@ -66,6 +66,14 @@ There are two checkpoints and nothing in between:
 
 DNS stays on Cloudflare and no traffic moves: HelloBP migrates configuration,
 and the customer decides when to switch.
+
+**The same result whichever agent runs it.** The mechanical parts are code:
+reading the zone (`bpctl migrate extract`, about 70 reads) and checking the plan
+(`bpctl migrate check`). The checker refuses a plan that leaves out any
+Cloudflare rule, setting or product, names no source for an item, adds a WAF
+allow rule Cloudflare didn't have, or switches on bot classification, and it
+lists exactly what to fix. The agent only does the mapping, and keeps fixing
+until the check is clean, so a weaker model can't silently drop config.
 
 ## What the customer gets
 
@@ -364,11 +372,11 @@ bpctl migrate report migration/example.com
 |---|---|
 | **BytePlus APIs** | Signing for CDN, WAF, DNS, GTM and Certificates, verified byte-for-byte against the official SDK. `bpctl call` reaches every action; `bpctl catalog` lists 267, each marked read / write / destructive |
 | **Cloudflare API** | `bpctl cf`, with the token kept off the command line and out of transcripts; one named token per customer |
-| **Migration** | Playbooks for extract, mapping, plan, execute, certificates and WAF; `bpctl migrate apply / status / verify / report` |
+| **Migration** | `bpctl migrate extract` (the zone, read in code) and `check` (coverage and safety rules); playbooks for mapping, plan, execute, certificates and WAF; `bpctl migrate apply / status / verify / report` |
 | **Report** | `report.html` + `report.md`: migrated, approximate, not migrated with the reason, and the BytePlus features to request |
 | **Agents** | Claude Code plugin with 8 slash commands; `AGENTS.md` for any other agent; `bpctl mcp` for MCP clients (see `DOUBAO.md`) |
 | **Guardrails** | Preview by default, approval hook, read-only switch, two-step confirmed writes over MCP, audit log |
-| **Tests** | 209, including signature parity with the official SDK for all five services |
+| **Tests** | 237, including signature parity with the official SDK for all five services |
 
 **Scope.** HelloBP migrates **configuration**, 1:1 wherever BytePlus allows it.
 DNS stays on Cloudflare, and traffic only moves when the customer changes it.
@@ -437,7 +445,7 @@ HelloBP2/
 ├── skills/
 │   ├── hellobp2/              BytePlus: SKILL.md, references/, scripts/bpctl
 │   └── hellobp2-migrate/      Cloudflare → BytePlus playbooks — no code
-└── tests/                     220 tests, incl. signature parity with the SDK
+└── tests/                     237 tests, incl. signature parity with the SDK
 ```
 
 </details>

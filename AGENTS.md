@@ -268,19 +268,28 @@ answer:
 
 1. `bpctl setup --check <account>` — if it isn't ready, the user runs
    `bpctl setup <account>` in their own terminal. Never ask for keys in chat.
-2. Read the zone with `bpctl cf`, map every feature, and write
-   `migration/<zone>/plan/steps.json`, `plan/payloads/` and `plan/report.json`
+2. `bpctl migrate extract migration/<zone> --zone <zone> --config ~/.hellobp/<account>.json`
+   (add `--cf-profile <name>` when several Cloudflare tokens are saved) — reads
+   the whole zone into `inventory.json`, `raw/` and `coverage.json`. Don't read
+   the zone yourself with `bpctl cf`, and never edit these files.
+3. Map every feature and write `migration/<zone>/plan/steps.json`,
+   `plan/payloads/` and `plan/report.json`
    (`skills/hellobp2-migrate/references/plan-format.md`).
-3. `bpctl migrate apply migration/<zone> --config ~/.hellobp/<account>.json` —
-   previews every write; fix until `"ok": true`.
-4. `bpctl migrate report migration/<zone>` → `report.html`, `report.md`.
-5. One summary, one question: "Run the migration now?"
-6. On yes, one command: the same `bpctl migrate apply … --live`. It runs the
+4. `bpctl migrate check migration/<zone>` — fix every error and check again
+   until `"ok": true`. Every unit in `coverage.json` must be cited.
+5. `bpctl migrate apply migration/<zone> --config ~/.hellobp/<account>.json` —
+   checks again, previews every write; fix until `"ok": true`.
+6. `bpctl migrate report migration/<zone>` → `report.html`, `report.md`.
+7. One summary, one question: "Run the migration now?"
+8. On yes, one command: the same `bpctl migrate apply … --live`. It runs the
    whole plan with readbacks and resumes if interrupted; it writes the final
-   report itself.
+   report itself. Later, `bpctl migrate verify migration/<zone>` checks for drift.
 
 Never send a migration's writes one by one with `bpctl call --live`: they
-belong in the plan. For an assessment, stop after step 4.
+belong in the plan. For an assessment, stop after step 6.
+
+If HelloBP's connector tools (`migration_extract`, `migration_check`, …) are
+available in this app, use them instead of the shell: same steps, same files.
 
 **Do not claim a Cloudflare zone has been migrated on the basis of a few
 successful API calls.** Say what was created and what was not.

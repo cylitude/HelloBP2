@@ -109,6 +109,9 @@ class Credentials:
     # every live write, whatever flags the caller passes.
     read_only: bool = False
     read_only_source: str | None = None
+    # Set by "live_writes": "connector": live writes only from the MCP connector.
+    connector_only: bool = False
+    connector_only_source: str | None = None
     # Where each value came from, for `bpctl whoami`. Diagnosing "wrong
     # account" is otherwise guesswork when several sources are in play.
     sources: dict = None
@@ -258,8 +261,15 @@ def load_credentials(
     if _flag(local_file.get("read_only")) or _flag(nested.get("read_only")):
         creds.read_only = True
         creds.read_only_source = str(local_path)
+    if connector_only_in(local_file):
+        creds.connector_only, creds.connector_only_source = True, str(local_path)
 
     return creds
+
+
+def connector_only_in(account: dict) -> bool:
+    """`"live_writes": "connector"` in an account file."""
+    return str(account.get("live_writes") or "").strip().lower() == "connector"
 
 
 @dataclass
@@ -268,6 +278,8 @@ class CloudflareCredentials:
     sources: dict = None
     read_only: bool = False
     read_only_source: str | None = None
+    connector_only: bool = False
+    connector_only_source: str | None = None
     profile: str | None = None
     problem: str | None = None
     ignored: list = None          # ambient tokens skipped because profiles are saved
@@ -324,6 +336,7 @@ def load_cloudflare_credentials(*, api_token: str | None = None, config_path: st
     local_file = _load_json(local_name)
     nested = local_file.get("cloudflare") if isinstance(local_file.get("cloudflare"), dict) else {}
     account_read_only = _flag(local_file.get("read_only")) or _flag(nested.get("read_only"))
+    account_connector_only = connector_only_in(local_file)
 
     def from_profile(name: str, origin: str) -> CloudflareCredentials:
         creds = CloudflareCredentials(profile=name)
@@ -340,8 +353,12 @@ def load_cloudflare_credentials(*, api_token: str | None = None, config_path: st
         creds.sources["api_token"] = f"profile {name} ({origin})"
         if _flag(meta.get("read_only")):
             creds.read_only, creds.read_only_source = True, f"Cloudflare profile {name}"
+        if _flag(meta.get("connector_only")):
+            creds.connector_only, creds.connector_only_source = True, f"Cloudflare profile {name}"
         if account_read_only:
             creds.read_only, creds.read_only_source = True, str(local_name)
+        if account_connector_only:
+            creds.connector_only, creds.connector_only_source = True, str(local_name)
         return creds
 
     explicit = (api_token or "").strip() or None
@@ -395,6 +412,8 @@ def load_cloudflare_credentials(*, api_token: str | None = None, config_path: st
     if account_read_only:
         creds.read_only = True
         creds.read_only_source = str(local_name)
+    if account_connector_only:
+        creds.connector_only, creds.connector_only_source = True, str(local_name)
     return creds
 
 

@@ -195,7 +195,8 @@ def remove(name: str) -> None:
     save_index(index)
 
 
-def update(name: str, *, default: bool | None = None, read_only: bool | None = None) -> None:
+def update(name: str, *, default: bool | None = None, read_only: bool | None = None,
+           connector_only: bool | None = None) -> None:
     index = load_index()
     if name not in index["profiles"]:
         raise ProfileError(f"no Cloudflare profile named {name!r}")
@@ -203,6 +204,8 @@ def update(name: str, *, default: bool | None = None, read_only: bool | None = N
         index["default"] = name
     if read_only is not None:
         index["profiles"][name]["read_only"] = bool(read_only)
+    if connector_only is not None:
+        index["profiles"][name]["connector_only"] = bool(connector_only)
     save_index(index)
 
 

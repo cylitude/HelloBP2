@@ -13,8 +13,9 @@ with `bpctl call --live` one by one** — that is one approval prompt per call.
 Put them in `steps.json`, and the single `bpctl migrate apply <dir> --live` is
 the one approval for the whole zone.
 
-`bpctl migrate apply <dir>` (no `--live`) checks the plan and previews every
-write: it catches unknown services, reads where writes were meant, references to
+`bpctl migrate apply <dir>` (no `--live`) first runs `bpctl migrate check`
+(coverage against `coverage.json`, sources, steps, and the safety rules — any
+error stops it), then previews every write: it catches unknown services, reads where writes were meant, references to
 steps that don't exist yet, and payload files that don't parse. `--live`
 refuses a plan that hasn't been previewed exactly as it is now.
 
@@ -285,9 +286,9 @@ Never delete a record this migration didn't create.
 |---|---|
 | `status` | `migrated` (1:1), `approximate`, or `not_migrated` |
 | `reason` | for `not_migrated`: `no_equivalent`, `flag_off` (with `flag`), `needs_person`, `cloudflare_only`, `out_of_scope`, `not_read`, `already_there` |
-| `steps` | the step ids that carry this item. **Always fill it** for migrated and approximate items: if any of them fails live, the report moves the item to *Not migrated — failed* with the error |
+| `steps` | the step ids that carry this item. **Always fill it** for migrated and approximate items — except a migrated item that needs no BytePlus change at all (a rule switching off a feature BytePlus doesn't have), which says `"byteplus": "nothing to set — …"`: if any of them fails live, the report moves the item to *Not migrated — failed* with the error |
 | `hosts` | `["all"]`, or the host names |
-| `cloudflare_refs` | what this item came from on Cloudflare, so a customer can trace every rule: each rule's `description` (its `id` when it has none), the setting name (`min_tls_version`), the list or record name. Fill it for every item |
+| `cloudflare_refs` | what this item came from on Cloudflare, so a customer can trace every rule: the `ref` from `coverage.json` (a rule's id), or the rule's own `description`, the setting name (`min_tls_version`), the list or record name. Fill it for every item; together the items must cite every unit in `coverage.json` |
 | `why`, `action` | plain words for the customer: why it didn't move, and what to do about it |
 
 One item per feature **per distinct outcome**: "HSTS on all hosts" is one item;

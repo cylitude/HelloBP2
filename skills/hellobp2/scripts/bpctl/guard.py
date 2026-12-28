@@ -13,6 +13,15 @@ agent's tool arguments:
   ``"read_only": true`` in an account file, refuses every live write for that
   process or that account, whatever flags are passed. Use it for an account
   you only ever want to inspect, and for test runs.
+* **Connector-only lock.** ``"live_writes": "connector"`` in an account file
+  refuses every live write for that account *except* from the HelloBP MCP
+  connector's own process (and the migration run it starts, which carries a
+  single-use grant bound to the approved plan). An agent with a shell next to
+  the connector — Doubao Work's, say — then cannot change anything by running
+  ``bpctl ... --live`` itself: only the connector's preview-and-yes path can.
+  This guards against an agent that ignores its instructions, not against one
+  that sets out to defeat it: every process of the same user can read the
+  same files.
 * **Destructive classification.** Deletes, stops, disables, unbinds and
   restores are named here so a surface can require a separate opt-in for them.
   The MCP server does; the CLI shows it in its dry-run output.
@@ -31,10 +40,19 @@ import hashlib
 import json
 import os
 import re
+import secrets
+import time
 from pathlib import Path
 
 AUDIT_ENV = "HELLOBP_AUDIT_LOG"
 READ_ONLY_ENV = "HELLOBP_READ_ONLY"
+GRANT_ENV = "HELLOBP_CONNECTOR_GRANT"
+CONNECTOR_ONLY_VALUE = "connector"      # "live_writes": "connector" in an account file
+GRANT_TTL_S = 120
+
+# True in the MCP connector's process, and in a migration run that redeemed
+# the connector's grant. Nothing else sets it.
+_connector_process = False
 DEFAULT_AUDIT_PATH = Path.home() / ".hellobp" / "audit.jsonl"
 
 _TRUTHY = ("1", "true", "yes", "on")
@@ -80,8 +98,56 @@ def is_destructive_method(method: str) -> bool:
     return (method or "").upper() == "DELETE"
 
 
+def mark_connector_process() -> None:
+    """Called by the MCP server at start-up, and by a migration run that
+    redeemed a grant. Lets this process write to a connector-only account."""
+    global _connector_process
+    _connector_process = True
+
+
+def in_connector_process() -> bool:
+    return _connector_process
+
+
+def _grants_dir() -> Path:
+    override = os.environ.get("HELLOBP_STATE_DIR", "").strip()
+    base = Path(override).expanduser() if override else Path.home() / ".hellobp"
+    return base / "grants"
+
+
+def issue_grant(scope: dict, *, ttl: int = GRANT_TTL_S) -> str:
+    """A single-use grant for one child process of the connector, bound to
+    `scope` (the migration folder and the approved plan's digest). Only its
+    hash is written down; the value travels in the child's environment."""
+    token = secrets.token_hex(24)
+    folder = _grants_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / (hashlib.sha256(token.encode()).hexdigest() + ".json")
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump({"scope": scope, "expires": time.time() + ttl}, fh)
+    return token
+
+
+def redeem_grant(token: str, scope: dict) -> bool:
+    """Consume a grant. True, and this process may write to a connector-only
+    account, only if it exists, has not expired and matches `scope`."""
+    if not token:
+        return False
+    path = _grants_dir() / (hashlib.sha256(token.encode()).hexdigest() + ".json")
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        path.unlink()
+    except (OSError, ValueError):
+        return False
+    if record.get("expires", 0) < time.time() or record.get("scope") != scope:
+        return False
+    mark_connector_process()
+    return True
+
+
 def enforce_live_write(credentials, *, what: str) -> None:
-    """Raise ``WriteBlocked`` if this process or account is read-only."""
+    """Raise ``WriteBlocked`` if this process or account may not write."""
     if env_read_only():
         raise WriteBlocked(
             f"{what} refused: {READ_ONLY_ENV} is set, so this process is read-only. "
@@ -93,6 +159,15 @@ def enforce_live_write(credentials, *, what: str) -> None:
         raise WriteBlocked(
             f"{what} refused: the account is marked read-only in {source}. Nothing was sent.",
             hint='Remove "read_only": true from that file to allow writes. Only its owner should.',
+        )
+    if getattr(credentials, "connector_only", False) and not _connector_process:
+        source = getattr(credentials, "connector_only_source", None) or "the account file"
+        raise WriteBlocked(
+            f"{what} refused: this account only accepts changes made through the HelloBP "
+            f"connector ({source} sets \"live_writes\": \"connector\"). Nothing was sent.",
+            hint="Use the connector's tools (byteplus_call, cloudflare_call, migration_apply), which "
+                 "preview first and need the user's yes. Do not run bpctl in a shell to get around "
+                 "this; only the account's owner can change that file.",
         )
 
 

@@ -1,0 +1,450 @@
+"""
+check.py — hold an agent-written migration plan to the rules that must not
+depend on how good the agent is.
+
+`bpctl migrate check <dir>` (and every preview, which runs it first) answers:
+
+* **Nothing silently dropped.** Every rule, access rule, page rule, proxied
+  host, product in use and unreadable section in the Cloudflare extract
+  (`coverage.json`, derived from `inventory.json` and `raw/`) is cited by some
+  report item's `cloudflare_refs`.
+* **Every item traced and sound.** Each report item names its Cloudflare
+  source, has a valid status and reason, and a migrated or approximate item
+  names the steps that carry it — steps that exist.
+* **No widened access.** A WAF allow rule must come from a Cloudflare skip or
+  allow; bot classification is never switched on; access-rule payloads have
+  the fields BytePlus actually applies.
+
+Errors block the preview; warnings are shown. The agent fixes and re-runs:
+the checker's list is the feedback loop that keeps a weaker model close to a
+stronger one.
+
+Stdlib only.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+STATUSES = {"migrated", "approximate", "not_migrated"}
+REASONS = {"no_equivalent", "flag_off", "needs_person", "cloudflare_only", "out_of_scope", "not_read",
+           "already_there"}
+PERMISSIVE = {"skip", "allow", "bypass", "whitelist"}
+MAX_LISTED = 80
+# A product reported as staying on Cloudflare covers these sections too.
+SECTION_PARENT = {"email_routing_rules": "email_routing", "hostname_associations": "client_certificates",
+                  "api_gateway_operations": "api_gateway_configuration"}
+
+# Sections whose every entry is something a customer configured.
+LIST_SECTIONS = {
+    # key: (kind label, id field, alias fields)
+    "page_rules": ("page rule", "id", ("targets.0.constraint.value",)),
+    "firewall_rules": ("legacy firewall rule", "id", ("description",)),
+    "access_rules": ("IP access rule", "id", ("configuration.value", "notes")),
+    "account_access_rules": ("account IP access rule", "id", ("configuration.value", "notes")),
+    "ua_rules": ("User-Agent rule", "id", ("configuration.value", "description")),
+    "lockdowns": ("Zone Lockdown", "id", ("description",)),
+    "workers_routes": ("Workers route", "id", ("pattern",)),
+    "load_balancers": ("load balancer", "id", ("name",)),
+    "custom_hostnames": ("custom hostname", "id", ("hostname",)),
+    "custom_certificates": ("uploaded certificate", "id", ("hosts.0",)),
+    "healthchecks": ("health check", "id", ("name",)),
+    "waiting_rooms": ("waiting room", "id", ("name", "host")),
+    "spectrum_apps": ("Spectrum app", "id", ("dns.name",)),
+    "access_apps": ("Access app", "id", ("domain", "name")),
+    "snippets": ("snippet", "snippet_name", ("name", "snippet_name")),
+    "logpush_jobs": ("Logpush job", "id", ("name",)),
+    "regional_hostnames": ("Regional Services hostname", "hostname", ("hostname",)),
+    "email_routing_rules": ("Email Routing rule", "tag", ("name",)),
+}
+# Single-object products: in use when the predicate holds.
+FLAG_SECTIONS = {
+    "bot_management": lambda r: any(r.get(k) for k in ("fight_mode", "enable_js", "sbfm_definitely_automated",
+                                                         "sbfm_likely_automated", "ai_bots_protection")
+                                    if r.get(k) not in (None, False, "allow", "disabled")),
+    "dnssec": lambda r: r.get("status") in ("active", "pending"),
+    "email_routing": lambda r: bool(r.get("enabled")),
+    "origin_tls_client_auth": lambda r: bool(r.get("enabled")),
+    "leaked_credential_checks": lambda r: bool(r.get("enabled")),
+    "security_txt": lambda r: bool(r.get("enabled")),
+    "page_shield": lambda r: bool(r.get("enabled")),
+    "cache_reserve": lambda r: r.get("value") == "on",
+    "argo_smart_routing": lambda r: r.get("value") == "on",
+    "argo_tiered_caching": lambda r: r.get("value") == "on",
+    "url_normalization": lambda r: r.get("type") not in (None, "cloudflare") or r.get("scope") not in (None, "incoming"),
+    "zaraz": lambda r: bool(r.get("tools")),
+    "api_gateway_operations": lambda r: bool(r),
+}
+# Settings a report should mention when they differ from "off" — warnings only.
+SETTINGS = ["always_use_https", "min_tls_version", "security_header", "http3", "0rtt", "brotli",
+            "websockets", "ipv6", "browser_cache_ttl", "cache_level", "development_mode",
+            "hotlink_protection", "email_obfuscation", "rocket_loader", "mirage", "polish", "webp",
+            "browser_check", "security_level", "sort_query_string_for_cache", "true_client_ip_header",
+            "opportunistic_encryption", "automatic_https_rewrites", "early_hints",
+            "origin_max_http_version", "nel", "speed_brain", "fonts", "tls_1_3", "ssl"]
+
+
+# ── reading an inventory, whoever wrote it ───────────────────────────────────
+
+def _unwrap(value):
+    """A section as written by `migrate extract` (an envelope), by an agent
+    (a bare list, or the Cloudflare body), or inline. Returns the result."""
+    if isinstance(value, dict):
+        if value.get("ok") is False:
+            return None
+        if "result" in value and set(value) <= {"ok", "path", "result", "success", "errors", "messages",
+                                                 "result_info", "status"}:
+            return value["result"]
+        if "items" in value and isinstance(value["items"], list) and len(value) <= 6:
+            return value["items"]
+    return value
+
+
+def section(root: Path, inv: dict, key: str):
+    value = inv.get(key)
+    if isinstance(value, str) and value.endswith(".json"):
+        path = (root / value).resolve()
+        if root.resolve() not in path.parents or not path.is_file():
+            return None
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            return None
+    return _unwrap(value)
+
+
+def _dig(obj, dotted: str):
+    for part in dotted.split("."):
+        if isinstance(obj, list) and part.isdigit() and int(part) < len(obj):
+            obj = obj[int(part)]
+        elif isinstance(obj, dict):
+            obj = obj.get(part)
+        else:
+            return None
+    return obj
+
+
+def _rules(ruleset) -> list:
+    if isinstance(ruleset, dict):
+        return [r for r in ruleset.get("rules") or [] if isinstance(r, dict)]
+    return [r for r in ruleset or [] if isinstance(r, dict)] if isinstance(ruleset, list) else []
+
+
+def coverage_units(root: Path) -> list:
+    """Everything in the extract a report must account for."""
+    try:
+        inv = json.loads((root / "inventory.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    units, seen = [], set()
+
+    def add(ref, kind, summary, *, aliases=(), action=None, key=None):
+        ref = str(ref or "").strip()
+        if not ref or (kind, ref) in seen:
+            return
+        seen.add((kind, ref))
+        names = sorted({str(a).strip() for a in aliases if a and str(a).strip()} - {ref})
+        units.append({"ref": ref, "kind": kind, "summary": summary[:160], "aliases": names,
+                      **({"action": action} if action else {}), **({"section": key} if key else {})})
+
+    # Ruleset rules, zone and account.
+    phases = inv.get("rulesets_by_phase") or {}
+    for phase in phases:
+        holder = {"x": phases[phase]}
+        for rule in _rules(section(root, holder, "x")):
+            add(rule.get("id") or rule.get("ref"), "rule",
+                f"{phase}: {rule.get('description') or rule.get('expression') or ''}",
+                aliases=(rule.get("description"), rule.get("ref")), action=rule.get("action"), key=phase)
+    acct = section(root, inv, "account_rulesets")
+    if isinstance(acct, dict):
+        for phase, executed in acct.items():
+            for entry in executed if isinstance(executed, list) else []:
+                ruleset = entry.get("ruleset") if isinstance(entry, dict) and "ruleset" in entry else entry
+                for rule in _rules(ruleset):
+                    add(rule.get("id"), "rule", f"account {phase}: {rule.get('description') or rule.get('expression') or ''}",
+                        aliases=(rule.get("description"),), action=rule.get("action"), key=f"account_{phase}")
+    bulk = section(root, inv, "bulk_redirects")
+    for rule in _rules(bulk):
+        add(rule.get("id"), "rule", f"Bulk Redirects: {rule.get('description') or ''}",
+            aliases=(rule.get("description"),), action=rule.get("action"), key="bulk_redirects")
+
+    # List sections.
+    for key, (label, id_field, alias_fields) in LIST_SECTIONS.items():
+        rows = section(root, inv, key)
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict):
+                continue
+            aliases = [_dig(row, f) for f in alias_fields]
+            summary = " ".join(str(a) for a in aliases if a) or key
+            aliases += [row.get(f) for f in ("description", "notes", "comment", "name") if isinstance(row.get(f), str)]
+            add(row.get(id_field) or aliases[0], label, f"{label}: {summary}", aliases=aliases,
+                action=row.get("mode") or row.get("action") or (row.get("actions") or [{}])[0].get("id")
+                if isinstance(row.get("actions"), list) else row.get("mode") or row.get("action"), key=key)
+
+    # Products in use.
+    for key, in_use in FLAG_SECTIONS.items():
+        value = section(root, inv, key)
+        try:
+            used = isinstance(value, dict) and in_use(value) or (key == "api_gateway_operations" and bool(value))
+        except Exception:
+            used = False
+        if used:
+            add(key, "product", f"{key.replace('_', ' ')} is in use", aliases=(key,), key=key)
+    headers = section(root, inv, "managed_headers")
+    if isinstance(headers, dict):
+        for side in ("managed_request_headers", "managed_response_headers"):
+            for h in headers.get(side) or []:
+                if isinstance(h, dict) and h.get("enabled"):
+                    add(h.get("id"), "managed header", f"managed header {h.get('id')}",
+                        aliases=("managed_headers",), key="managed_headers")
+    certs = section(root, inv, "client_certificates")
+    if isinstance(certs, list) and certs:
+        add("client_certificates", "product", f"mTLS: {len(certs)} client certificate(s)",
+            aliases=("mtls",), key="client_certificates")
+
+    # Proxied hosts.
+    records = section(root, inv, "dns_records")
+    for rec in records if isinstance(records, list) else []:
+        if isinstance(rec, dict) and rec.get("proxied") and rec.get("type") in ("A", "AAAA", "CNAME"):
+            add(rec.get("name"), "host", f"proxied host {rec.get('name')} → {rec.get('content')}",
+                aliases=(f"host:{rec.get('name')}", rec.get("id"), rec.get("comment")), key="dns_records")
+
+    # Sections that could not be read.
+    for message in inv.get("errors") or []:
+        if isinstance(message, dict):
+            key = str(message.get("area") or message.get("section") or message.get("key") or "").strip()
+            text = message.get("error") or message.get("message") or json.dumps(message)[:160]
+        else:
+            key, text = str(message).split(":", 1)[0].strip(), str(message)
+        if key:
+            spaced = key.replace("_", " ")
+            add(key, "not read", f"{spaced} could not be read ({text})",
+                aliases=(spaced, spaced.replace(" ", "_"), spaced.replace(" ", "")), key=key)
+    return units
+
+
+# ── matching a report's citations to the extract ─────────────────────────────
+
+_ID_LIKE = re.compile(r"[0-9]|[-_:.]")
+
+
+def _norm(text) -> str:
+    return " ".join(str(text or "").lower().split())
+
+
+def is_cited(unit: dict, cited: set) -> bool:
+    """Does any cited string name this unit? Exact id, setting or description;
+    a citation that contains the id (`page rule 9252be…`); or a short label
+    the customer put in the rule's description (`NW-C01` in "Shop NW-C01 block
+    bots") — an identifier-like word, matched whole, never a common word."""
+    ref = _norm(unit["ref"])
+    names = {ref, *(_norm(a) for a in unit["aliases"])}
+    if names & cited:
+        return True
+    texts = [n for n in names if len(n) >= 4]
+    kind_word = _norm(unit.get("kind")).split(" ")[0]
+    for c in cited:
+        for n in names:
+            # The id, setting or name inside a longer citation ("page rule
+            # 9252be…", "Page Rules API"); a short id only with its kind ("logpush 101").
+            if n and re.search(r"(?<![\w-])" + re.escape(n) + r"(?![\w-])", c) and \
+                    (len(n) >= 6 or (kind_word and kind_word in c)):
+                return True
+        if len(c) < 4:
+            continue
+        # The whole citation, or an identifier-like word of it ("NW-CA01
+        # query_string exclude"), inside the rule's own description.
+        words = [c] if len(c) >= 16 else []
+        words += [w for w in c.split() if len(w) >= 4 and _ID_LIKE.search(w)]
+        for w in words:
+            pattern = re.compile(r"(?<![\w-])" + re.escape(w) + r"(?![\w-])")
+            if any(pattern.search(t) for t in texts):
+                return True
+    return False
+
+
+def section_dropped(unit: dict, wholesale: set) -> bool:
+    """A product that does not move at all may be reported once for the whole
+    section: a not_migrated item citing `waiting_rooms`, or a
+    stays_on_cloudflare line naming Email Routing, covers every entry in it."""
+    key = _norm(unit.get("section"))
+    if not key:
+        return False
+    forms = {key, key.replace("_", " "), key.replace("_", "")}
+    parent = SECTION_PARENT.get(key)
+    if parent:
+        forms |= {parent, parent.replace("_", " ")}
+    forms |= {f[:-1] for f in list(forms) if f.endswith("s") and len(f) > 5}   # "waiting room", "email routing rule"
+    for text in wholesale:
+        for f in forms:
+            if len(f) >= 5 and re.search(r"(?<![\w-])" + re.escape(f) + r"(?![\w-])", text):
+                return True
+    return False
+
+
+def _settings(root: Path, inv: dict) -> dict:
+    zs = inv.get("zone_settings")
+    if isinstance(zs, dict) and isinstance(zs.get("by_id"), dict):
+        return zs["by_id"]
+    value = section(root, {"x": zs}, "x")
+    if isinstance(value, dict) and isinstance(value.get("by_id"), dict):
+        return value["by_id"]
+    rows = value if isinstance(value, list) else []
+    return {r["id"]: r.get("value") for r in rows if isinstance(r, dict) and "id" in r}
+
+
+# ── the check ────────────────────────────────────────────────────────────────
+
+def _walk(node, path=""):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield f"{path}.{k}" if path else k, k, v
+            yield from _walk(v, f"{path}.{k}" if path else k)
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            yield from _walk(v, f"{path}.{i}")
+
+
+def _truthy(v) -> bool:
+    return v not in (None, False, 0, "0", "", "off", "false", "False")
+
+
+ACCESS_RULES = {"IpAccessRule": "Ip", "UaAccessRule": "UserAgent", "RefererAccessRule": "Referers"}
+
+
+def _step_problems(step: dict) -> tuple:
+    errors, warnings = [], []
+    sid = step.get("id")
+    for holder in (step, step.get("repair") or {}):
+        body = holder.get("body") if isinstance(holder, dict) else None
+        if body is None:
+            continue
+        for path, key, value in _walk(body):
+            if key == "SystemBotEnable" and _truthy(value):
+                errors.append(f"step {sid}: turns on BytePlus bot classification (SystemBotEnable). "
+                              "Never switch it on in a migration — report bot score / verified-bot "
+                              "rules as needs_person instead (waf.md, Bot Management)")
+            if key in ACCESS_RULES and isinstance(value, dict):
+                if "FilterType" in value or "Filters" in value:
+                    errors.append(f"step {sid}: {key} uses FilterType/Filters, which BytePlus accepts and "
+                                  "ignores — use Switch, RuleType and " + ACCESS_RULES[key])
+                if value.get("Switch") is not False:
+                    if "Switch" not in value:
+                        errors.append(f"step {sid}: {key} has no Switch — the rule would not apply")
+                    if value.get("RuleType") not in ("deny", "allow"):
+                        errors.append(f"step {sid}: {key}.RuleType must be \"deny\" or \"allow\" "
+                                      f"(got {value.get('RuleType')!r})")
+                    if not value.get(ACCESS_RULES[key]):
+                        errors.append(f"step {sid}: {key} has an empty {ACCESS_RULES[key]} list")
+            if key == "HttpForcedRedirect" and isinstance(value, dict) and _truthy(value.get("Switch")):
+                warnings.append(f"step {sid}: HttpForcedRedirect redirects HTTPS to HTTP. Force-HTTPS is "
+                                "HTTPS.ForcedRedirect — check this is meant")
+    return errors, warnings
+
+
+def _is_allow_step(step: dict) -> bool:
+    if step.get("service") != "waf":
+        return False
+    body = step.get("body") or {}
+    return str(body.get("AclType", "")).lower() == "allow" or any(k == "PermitFeature" for _, k, _ in _walk(body))
+
+
+def check(root: Path, *, catalog=None) -> dict:
+    """Check the plan in `root`. `catalog(service) -> set of action names`."""
+    from . import migrate as migrate_mod
+
+    errors, warnings = [], []
+    try:
+        plan = migrate_mod.load_plan(root)
+    except migrate_mod.PlanError as exc:
+        return {"ok": False, "errors": [str(exc)], "warnings": [], "coverage": None}
+    steps = {s.get("id"): s for s in plan["steps"]}
+    have_inventory = (root / "inventory.json").is_file()
+
+    report_path = root / "plan" / "report.json"
+    try:
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+    except OSError:
+        report = None
+        (errors if have_inventory else warnings).append("plan/report.json is missing")
+    except ValueError as exc:
+        report = None
+        errors.append(f"plan/report.json is not valid JSON: {exc}")
+    items = [i for i in (report or {}).get("items") or [] if isinstance(i, dict)]
+
+    # Items: traced, valid, carried by real steps.
+    carried_by = {}
+    for n, item in enumerate(items, 1):
+        label = f"report item {n} ({str(item.get('feature') or '?')[:60]})"
+        status = item.get("status")
+        if status not in STATUSES:
+            errors.append(f"{label}: status {status!r} is not one of {', '.join(sorted(STATUSES))}")
+        if status == "not_migrated" and item.get("reason") not in REASONS:
+            errors.append(f"{label}: not_migrated needs a reason, one of {', '.join(sorted(REASONS))}")
+        if not item.get("cloudflare_refs"):
+            errors.append(f"{label}: no cloudflare_refs — name the Cloudflare rule id, setting or "
+                          "section it came from (coverage.json lists the refs)")
+        nothing_to_set = str(item.get("byteplus") or "").strip().lower().startswith("nothing to set")
+        if status in ("migrated", "approximate") and not (status == "migrated" and nothing_to_set):
+            if not item.get("steps"):
+                errors.append(f"{label}: {status} but names no steps — say which steps carry it (a "
+                              "migrated item that needs no change says byteplus: \"nothing to set — …\")")
+        for sid in item.get("steps") or []:
+            if sid not in steps:
+                errors.append(f"{label}: step {sid!r} is not in steps.json")
+            carried_by.setdefault(sid, []).append(item)
+
+    # Coverage.
+    units = coverage_units(root) if have_inventory else []
+    cited = {_norm(r) for i in items for r in i.get("cloudflare_refs") or []}
+    stays = {_norm(s) for s in (report or {}).get("stays_on_cloudflare") or [] if isinstance(s, str)}
+    cited |= stays
+    wholesale = stays | {_norm(r) for i in items if i.get("status") == "not_migrated"
+                         for r in i.get("cloudflare_refs") or []}
+    hosts_named = {str(h.get("host")).lower() for h in (report or {}).get("hosts") or [] if isinstance(h, dict)}
+    hosts_named |= {str(h).lower() for i in items for h in i.get("hosts") or []}
+    missing = []
+    for unit in units:
+        if is_cited(unit, cited) or section_dropped(unit, wholesale) or \
+                (unit["kind"] == "host" and unit["ref"].lower() in hosts_named):
+            continue
+        missing.append(unit)
+    for unit in missing[:MAX_LISTED]:
+        errors.append(f"not in the report: {unit['summary']} — add an item whose cloudflare_refs "
+                      f"include {unit['ref']!r}")
+    if len(missing) > MAX_LISTED:
+        errors.append(f"… and {len(missing) - MAX_LISTED} more not in the report (coverage.json)")
+    if not have_inventory:
+        warnings.append("no inventory.json: coverage was not checked")
+    else:
+        inv = json.loads((root / "inventory.json").read_text(encoding="utf-8"))
+        by_id = _settings(root, inv)
+        quiet = [s for s in SETTINGS if s in by_id and _truthy(by_id[s])
+                 and not any(s in c for c in cited)]
+        if quiet:
+            warnings.append("settings no report item cites (fine if left at the default on purpose): "
+                            + ", ".join(quiet))
+
+    # Steps: safety and known actions.
+    for sid, step in steps.items():
+        e, w = _step_problems(step)
+        errors += e
+        warnings += w
+        if _is_allow_step(step):
+            refs = {_norm(r) for i in carried_by.get(sid, []) for r in i.get("cloudflare_refs") or []}
+            permissive = [u for u in units if str(u.get("action", "")).lower() in PERMISSIVE]
+            if not any(is_cited(u, refs) for u in permissive):
+                errors.append(f"step {sid}: a WAF allow rule with no Cloudflare skip or allow behind it "
+                              "(no report item carrying it cites one). It would widen access — remove it, "
+                              "or cite the skip/allow rule it reproduces")
+        if catalog and migrate_mod.is_write_step(step) and step.get("kind", "byteplus") == "byteplus":
+            known = catalog(step.get("service"))
+            if known and step.get("action") not in known:
+                warnings.append(f"step {sid}: {step.get('service')} {step.get('action')} is not in the "
+                                "documented action list — check the name")
+
+    return {"ok": not errors, "errors": errors, "warnings": warnings,
+            "coverage": {"units": len(units), "cited": len(units) - len(missing), "missing": len(missing)}
+            if have_inventory else None}

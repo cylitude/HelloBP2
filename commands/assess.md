@@ -6,7 +6,8 @@ argument-hint: "<zone> <account>"
 Assess with the **hellobp2-migrate** skill, in **assess** mode. Arguments:
 `$ARGUMENTS` — the Cloudflare zone, then the HelloBP account name.
 
-Run checkpoint 1, extract, plan and preview exactly as for a migration, then
+Run checkpoint 1, extract (`bpctl migrate extract`), plan, check (`bpctl
+migrate check`, until clean) and preview exactly as for a migration, then
 `bpctl migrate report migration/<zone>` and stop. Nothing is created on
 BytePlus or Cloudflare: never pass `--live`.
 

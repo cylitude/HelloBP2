@@ -41,6 +41,10 @@ one request at a time. The agent saves the plan it wrote with
 ``migration_save`` into ``<work-dir>/migration/<zone>/`` (default work dir
 ``~/hellobp-work``), then:
 
+    migration_extract   reads the whole Cloudflare zone into the folder (reads
+                        only), with coverage.json: everything the report must cite
+    migration_check     holds the plan to coverage and safety rules; the agent
+                        fixes what it lists (every preview runs it too)
     migration_preview   runs ``bpctl migrate apply <dir>`` (no --live) and, when
                         the connector allows writes, returns one confirm_token
                         bound to that exact plan (its hash) and account
@@ -51,7 +55,9 @@ one request at a time. The agent saves the plan it wrote with
     migration_report    report.html + report.md, and the Markdown as text
 
 The agent cannot write the runner's own state (``run/``, ``preview/``) or the
-rendered report, so it cannot fake a preview. Changing the plan after the
+rendered report, so it cannot fake a preview, and once ``migration_extract`` has
+written the extract it cannot edit it (``inventory.json``, ``coverage.json``,
+``raw/``), so it cannot make the coverage check pass by deleting what it missed. Changing the plan after the
 preview changes its hash: the token no longer matches and the CLI refuses too.
 A plan with deletes, stops or unbinds needs --allow-destructive as usual.
 
@@ -102,6 +108,7 @@ INSTRUCTIONS = """\
 HelloBP 2.0 — BytePlus CDN, WAF, DNS, GTM and certificates, plus the Cloudflare API, with correct request signing.
 
 Rules:
+0. Do ALL HelloBP work with this connector's tools. While they are available, never run bpctl, python3 …/bpctl.py, curl or any other shell command against BytePlus or Cloudflare — not to read, not to preview, not to write migration files (use migration_save and migration_read). The shell skips the operator's controls, and on a locked account it is refused. Where a reference shows a `bpctl …` command, use the matching tool instead (topic "migrate" has the table).
 1. Reads run live. Writes never run on the first call: byteplus_call / cloudflare_call return a dry-run preview and, when this connector allows writes, a confirm_token.
 2. Before using a confirm_token, show the user the exact request from the preview and get an explicit yes for that request. "ok" or silence is not a yes. Never chain a preview straight into a confirmed call.
 3. A dry run is not a change. Never report something as created, changed or migrated unless a confirmed call returned ok.
@@ -109,8 +116,17 @@ Rules:
 5. Never ask for, print or echo a credential. hellobp_status shows which account is in use, masked.
 6. Several Cloudflare tokens may be saved under names. Call cloudflare_profiles with the zone to find the one that can see it, then pass that name as `profile` to cloudflare_call. You can choose among saved names only; you cannot add, remove or unlock one.
 7. Before writing a config payload, read hellobp_reference topic "gotchas". For a Cloudflare migration, read topic "migrate" first and follow it; report every feature that cannot carry across.
-8. Run a migration plan with the migration_* tools, not one byteplus_call per step: migration_save every file, migration_preview, show the user what the preview says the plan will create and get one explicit yes for the whole plan, then migration_apply with the token and follow migration_status until it has finished. Finish with migration_report.
+8. A Cloudflare migration, in order: migration_extract (reads the whole zone; never read it call by call) → read topic "migrate" and its playbooks → write plan/steps.json and plan/report.json with migration_save → migration_check, fix every error it lists, and check again until it is clean → migration_preview → show the user what it will create and get one explicit yes for the whole plan → migration_apply with the token → migration_status until it has finished → migration_report. Never one byteplus_call per step.
 """
+
+
+READ_THROUGH_CONNECTOR = (
+    "You are reading this through the HelloBP connector, so you are in connector mode. Every "
+    "`bpctl …` command in this text has a connector tool: bpctl cf → cloudflare_call, bpctl call → "
+    "byteplus_call, bpctl migrate extract → migration_extract, writing migration files → "
+    "migration_save, bpctl migrate check → migration_check, bpctl migrate apply → "
+    "migration_preview / migration_apply, status → migration_status, verify → migration_verify, report → migration_report. "
+    "Use the tools. Do not run bpctl or any other command in a shell for this work.")
 
 
 def _log(message: str) -> None:
@@ -290,7 +306,8 @@ TOOLS = [
         "Account and write policy",
         "Which BytePlus account and Cloudflare token this connector uses (masked), its region, "
         "and what it may do: reads only, previews only, confirmed writes, or confirmed writes "
-        "including destructive ones. Call this first.",
+        "including destructive ones. Call this first. Then do all HelloBP work with this "
+        "connector's tools — never by running bpctl or other commands in a shell.",
         {},
         read_only=True,
     ),
@@ -382,6 +399,32 @@ TOOLS = [
         read_only=True,
     ),
     _tool(
+        "migration_extract",
+        "Read a Cloudflare zone for migration",
+        "Stage 1 of a migration, in one call: reads every Cloudflare section a migration needs "
+        "(about 70 GETs — DNS, settings, every ruleset phase, page rules, firewall, products, account "
+        "lists and rulesets) plus the BytePlus domains and feature flags, into the zone's migration "
+        "folder: raw/, inventory.json and coverage.json. Reads only, on both clouds. coverage.json "
+        "lists everything the report must cite in cloudflare_refs. Use this instead of reading the "
+        "zone with cloudflare_call.",
+        {"zone": {"type": "string", "description": "the Cloudflare zone, e.g. example.com"},
+         "profile": {"type": "string", "description": "saved Cloudflare token name (cloudflare_profiles)"}},
+        required=("zone",),
+        read_only=False,
+    ),
+    _tool(
+        "migration_check",
+        "Check a migration plan",
+        "Hold plan/steps.json and plan/report.json to the rules that must not depend on the agent: "
+        "every Cloudflare rule, setting, product and unreadable section in the extract is cited by a "
+        "report item; every item names its source and the steps that carry it; no WAF allow rule "
+        "without a Cloudflare skip or allow behind it; no bot classification switched on; access rule "
+        "payloads that apply. Returns a list of errors to fix and warnings. Local only.",
+        {"zone": {"type": "string"}},
+        required=("zone",),
+        read_only=True,
+    ),
+    _tool(
         "migration_preview",
         "Preview a migration plan",
         "Check the saved plan and run every step as a dry run (`bpctl migrate apply`, no --live): "
@@ -416,6 +459,15 @@ TOOLS = [
         read_only=True,
     ),
     _tool(
+        "migration_verify",
+        "Check a migration for drift",
+        "Read back every object the live run created on BytePlus and list any that no longer "
+        "match what was sent (changed in the console, deleted, or stored differently). Reads only.",
+        {"zone": {"type": "string"}},
+        required=("zone",),
+        read_only=True,
+    ),
+    _tool(
         "migration_report",
         "Write the migration report",
         "Render report.html and report.md from the plan's report and the live run's results, and "
@@ -442,6 +494,9 @@ TOOLS = [
 class Server:
     def __init__(self, *, config_path=None, allow_live=False, allow_destructive=False, timeout=30,
                  cf_profile=None, work_dir=None):
+        # This process is the connector: it may write to a connector-only
+        # account, through its own preview-and-confirm path.
+        guard.mark_connector_process()
         self.config_path = config_path
         self.work_dir = Path(work_dir or os.environ.get(WORK_ENV) or Path.home() / "hellobp-work").expanduser()
         self.cf_profile = (cf_profile or "").strip() or None
@@ -539,11 +594,14 @@ class Server:
             "cloudflare_call": self.tool_cloudflare_call,
             "cloudflare_profiles": self.tool_cloudflare_profiles,
             "hellobp_reference": self.tool_reference,
+            "migration_extract": self.tool_migration_extract,
+            "migration_check": self.tool_migration_check,
             "migration_save": self.tool_migration_save,
             "migration_read": self.tool_migration_read,
             "migration_preview": self.tool_migration_preview,
             "migration_apply": self.tool_migration_apply,
             "migration_status": self.tool_migration_status,
+            "migration_verify": self.tool_migration_verify,
             "migration_report": self.tool_migration_report,
         }.get(name)
         if handler is None:
@@ -597,6 +655,7 @@ class Server:
                 **({"problem": cf.problem} if cf.problem else {}),
             },
             "verified_services": sorted(k for k, v in (verified.get("services") or {}).items() if v.get("ok")),
+            "cli_locked_to_connector": bool(bp.connector_only or cf.connector_only),
             "audit_log": str(guard.audit_path()),
             "migration_folder": str(self.work_dir / "migration"),
         }
@@ -632,7 +691,8 @@ class Server:
             raise _InvalidParams("part must be a whole number")
         if not 1 <= n <= len(parts):
             return {"ok": False, "error": f"{topic} has {len(parts)} part(s)", "parts": len(parts)}
-        result = {"ok": True, "topic": topic, "part": n, "parts": len(parts), "text": parts[n - 1]}
+        result = {"ok": True, "topic": topic, "part": n, "parts": len(parts),
+                  "read_this_first": READ_THROUGH_CONNECTOR, "text": parts[n - 1]}
         if n < len(parts):
             result["next_part"] = n + 1
             result["note"] = f"Part {n} of {len(parts)}. Read the rest before acting on this topic."
@@ -822,9 +882,10 @@ class Server:
             return None
         return info
 
-    def _migrate_argv(self, root: Path, *, live=False, destructive=False, retry_failed=False) -> list:
+    def _migrate_argv(self, root: Path, *, live=False, destructive=False, retry_failed=False,
+                      step="apply") -> list:
         script = Path(__file__).resolve().parent.parent / "bpctl.py"
-        argv = [sys.executable, str(script), "migrate", "apply", str(root)]
+        argv = [sys.executable, str(script), "migrate", step, str(root)]
         if self.config_path:
             argv += ["--config", str(self.config_path)]
         if self.cf_profile:
@@ -839,9 +900,11 @@ class Server:
 
     @staticmethod
     def _child_env() -> dict:
-        # The flag decides live or not; a stray BPCTL_LIVE must not.
+        # The flag decides live or not; a stray BPCTL_LIVE must not, nor a
+        # grant this process was itself started with.
         env = dict(os.environ)
         env.pop("BPCTL_LIVE", None)
+        env.pop(guard.GRANT_ENV, None)
         return env
 
     def _run_cli(self, argv: list) -> dict:
@@ -857,14 +920,18 @@ class Server:
             return {"ok": False, "error": "the preview did not return JSON",
                     "stderr_tail": done.stderr.strip().splitlines()[-5:]}
 
-    def _spawn_cli(self, argv: list, run_dir: Path) -> int:
-        """Start a bpctl command detached from this server; return its pid."""
+    def _spawn_cli(self, argv: list, run_dir: Path, grant: str | None = None) -> int:
+        """Start a bpctl command detached from this server; return its pid.
+        `grant` lets that one run write to a connector-only account."""
         run_dir.mkdir(parents=True, exist_ok=True)
+        env = self._child_env()
+        if grant:
+            env[guard.GRANT_ENV] = grant
         out = open(run_dir / "apply-result.json", "w", encoding="utf-8")
         err = open(run_dir / "apply.log", "a", encoding="utf-8")
         try:
             proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                    env=self._child_env(), start_new_session=True, close_fds=True)
+                                    env=env, start_new_session=True, close_fds=True)
         finally:
             out.close()
             err.close()
@@ -877,6 +944,49 @@ class Server:
                       "plan_sha256": migrate_mod.plan_digest(plan),
                       "account": guard.account_label(credentials), "cf_profile": self.cf_profile}
 
+    def tool_migration_extract(self, args):
+        from . import extract as extract_mod
+        from .cloudflare import CloudflareClient
+        root = self._zone_root(args.get("zone"))
+        if self._running(root):
+            return {"ok": False, "error": "a live run is in progress for this zone; extract after it finishes"}
+        cf_creds = self._cf_credentials(args.get("profile"))
+        if cf_creds.problem:
+            return {"ok": False, "error": cf_creds.problem,
+                    "hint": "cloudflare_profiles {zone} lists the saved tokens that can see this zone"}
+        credentials = self._bp_credentials()
+        bp = self._bp_client(credentials, live=False) if credentials.complete else None
+        root.mkdir(parents=True, exist_ok=True)
+        extractor = extract_mod.Extractor(CloudflareClient(cf_creds, live=False, timeout=self.timeout,
+                                                           surface="mcp"), root, bp=bp, log=_log)
+        try:
+            summary = extractor.run(root.name)
+        except Exception as exc:          # noqa: BLE001 — report, don't crash the server
+            return {"ok": False, "error": str(exc)[:500], "folder": str(root)}
+        summary.update({"ok": True, "folder": str(root), "files": ["inventory.json", "coverage.json", "raw/"],
+                        "next": "read inventory.json, coverage.json and raw/ with migration_read, read "
+                                "hellobp_reference topic migrate, write the plan, then migration_check"})
+        return summary
+
+    def tool_migration_check(self, args):
+        from . import check as check_mod
+        from .cli import _catalog_names
+        root = self._zone_root(args.get("zone"))
+        result = check_mod.check(root, catalog=_catalog_names)
+        result["zone"] = root.name
+        result["next"] = ("migration_preview" if result["ok"]
+                          else "fix each error with migration_save, then migration_check again")
+        return result
+
+    def _extract_locked(self, root: Path, rel: str) -> bool:
+        if not (rel in ("inventory.json", "coverage.json") or rel.startswith("raw/")):
+            return False
+        try:
+            inv = json.loads((root / "inventory.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return inv.get("extracted_by") == "bpctl migrate extract"
+
     def tool_migration_save(self, args):
         root = self._zone_root(args.get("zone"))
         path = self._zone_file(root, args.get("path"))
@@ -885,6 +995,10 @@ class Server:
             return {"ok": False, "error": f"{rel} belongs to the plan runner or the report renderer and "
                                           "can't be written; it is produced by migration_preview, "
                                           "migration_apply or migration_report"}
+        if self._extract_locked(root, rel):
+            return {"ok": False, "error": f"{rel} is part of the Cloudflare extract written by "
+                                          "migration_extract and can't be edited. Run migration_extract "
+                                          "again to refresh it; put your own notes in the plan."}
         if rel.startswith("plan/") and self._running(root):
             return {"ok": False, "error": "a live run of this plan is in progress; wait for it to finish "
                                           "(migration_status) before changing the plan"}
@@ -937,15 +1051,6 @@ class Server:
         result = self._run_cli(self._migrate_argv(root, destructive=bool(summary["destructive_steps"])))
         result.setdefault("plan", summary)
         result["folder"] = str(root)
-        try:
-            from . import report as report_mod
-            missing = report_mod.untraced(json.loads((root / "plan" / "report.json").read_text(encoding="utf-8")))
-        except (OSError, json.JSONDecodeError):
-            missing = []
-        if missing:
-            result["untraced_items"] = missing
-            result["warning"] = (f"{len(missing)} report item(s) have no cloudflare_refs; fill them in "
-                                 "plan/report.json before showing the report")
         if not result.get("ok"):
             result["note"] = "The preview found problems. Fix the plan (migration_save) and preview again."
             result.pop("next", None)
@@ -1002,7 +1107,8 @@ class Server:
         run_dir = root / "run"
         argv = self._migrate_argv(root, live=True, destructive=destructive,
                                   retry_failed=bool(args.get("retry_failed")))
-        pid = self._spawn_cli(argv, run_dir)
+        grant = guard.issue_grant({"folder": str(root.resolve()), "plan_sha256": request["plan_sha256"]})
+        pid = self._spawn_cli(argv, run_dir, grant)
         (run_dir / "runner.json").write_text(json.dumps(
             {"pid": pid, "started": int(time.time()), "plan_sha256": request["plan_sha256"],
              "retry_failed": bool(args.get("retry_failed"))}), encoding="utf-8")
@@ -1049,6 +1155,16 @@ class Server:
                                "fix the failed steps in the plan, migration_preview, then migration_apply "
                                "with retry_failed")
         return summary
+
+    def tool_migration_verify(self, args):
+        root = self._zone_root(args.get("zone"))
+        if not (root / "run" / "state.json").exists():
+            return {"ok": False, "zone": root.name, "error": "nothing to verify: this plan has not been run live"}
+        if self._running(root):
+            return {"ok": False, "error": "a live run of this plan is in progress; follow it with migration_status"}
+        result = self._run_cli(self._migrate_argv(root, step="verify"))
+        result["zone"] = root.name
+        return result
 
     def tool_migration_report(self, args):
         from . import report as report_mod

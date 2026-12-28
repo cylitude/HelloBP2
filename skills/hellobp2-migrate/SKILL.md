@@ -14,14 +14,24 @@ allowed-tools: Bash(bpctl *) Bash(python3 /*scripts/bpctl.py *) Bash(open migrat
 
 # Cloudflare → BytePlus migration
 
-**You** map the zone; **bpctl** runs and reports it. Your primitives, from the
-`hellobp2` skill:
+> **Connector first.** If you have the HelloBP connector's tools
+> (`hellobp_status`, `migration_extract`, `migration_check`, …), do every stage
+> with them — the table under "Through MCP" maps each command below to its
+> tool. Then **never run `bpctl` or any other command in a shell** for this
+> work, not even to read or preview: the shell skips the operator's controls,
+> and on an account locked to the connector it is refused. The `bpctl`
+> commands are for agents that have no connector.
+
+**bpctl** reads the zone, checks your plan and runs it; **you** do the one
+part that needs judgment — mapping each Cloudflare feature to BytePlus. Your
+primitives, from the `hellobp2` skill:
 
 ```bash
-bpctl cf <method> <path>                    # Cloudflare API v4; the token never touches the command line
-bpctl call <service> <Action>               # any BytePlus API action, correctly signed (reads)
-bpctl migrate apply  migration/<zone>       # preview the plan you wrote; --live runs it
-bpctl migrate report migration/<zone>       # report.html + report.md
+bpctl migrate extract migration/<zone> --zone <zone>   # read the whole zone (reads only)
+bpctl migrate check   migration/<zone>                 # what your plan still gets wrong
+bpctl migrate apply   migration/<zone>                 # check + preview the plan you wrote; --live runs it
+bpctl migrate report  migration/<zone>                 # report.html + report.md
+bpctl call <service> <Action>                          # any BytePlus API action, for reads while planning
 ```
 
 A migration runs **straight through with two checkpoints**: the credentials
@@ -33,12 +43,14 @@ the connector's tools, and the same plan runner does the live work:
 
 | CLI | MCP tool |
 |---|---|
-| `bpctl cf get …` to read the zone | `cloudflare_call` (GET) |
-| writing `inventory.json`, `raw/…`, `plan/…` | `migration_save {zone, path, content}` — one call per file |
-| reading them back | `migration_read {zone, path}` (no `path`: list the folder) |
+| `bpctl migrate extract migration/<zone> --zone <zone>` | `migration_extract {zone}` |
+| reading `inventory.json`, `coverage.json`, `raw/…` | `migration_read {zone, path}` (no `path`: list the folder) |
+| writing `plan/…` | `migration_save {zone, path, content}` — one call per file |
+| `bpctl migrate check migration/<zone>` | `migration_check {zone}` |
 | `bpctl migrate apply migration/<zone>` | `migration_preview {zone}` |
 | `… --live`, after the user's yes | `migration_apply {zone, confirm_token}` — starts in the background |
 | `bpctl migrate status` | `migration_status {zone}`, about once a minute until `running` is false |
+| `bpctl migrate verify` | `migration_verify {zone}` — drift check after a live run, reads only |
 | `bpctl migrate report` | `migration_report {zone}`, then show its `markdown_text` |
 
 Read this skill's references with `hellobp_reference`: `references/<name>.md`
@@ -95,25 +107,42 @@ those areas `not_read`; never treat them as "nothing configured"). **If it isn't
 run `bpctl setup <account>` in their own terminal — it asks for the keys there,
 hidden. Never ask for a key or token in the chat.
 
-Save its `flags_off` in `inventory.json` (`byteplus.feature_flags`): every
-feature gated by a flag that is off is planned as not migrated
+Every feature gated by a flag that is off is planned as not migrated
 (`reason: flag_off`), never sent (the field-to-flag table is in the `hellobp2`
-skill's gotchas, "Feature flags").
+skill's gotchas, "Feature flags"). The extract saves the flags as
+`byteplus.feature_flags` in `inventory.json`.
 
 ### Then, without stopping
 
-1. **Extract** the zone: [extract.md](references/extract.md). Reads only →
-   `migration/<zone>/inventory.json`.
+1. **Extract** the zone, in one command — never call by call:
+
+   ```bash
+   bpctl migrate extract migration/<zone> --zone <zone> --config ~/.hellobp/<account>.json --cf-profile <profile>
+   ```
+
+   Reads only, about 70 of them. It writes `raw/` (one file per section),
+   `inventory.json` (pointing at them, with `errors` and `notes` already
+   sorted) and `coverage.json`: **every rule, setting, product and unreadable
+   section your report must cite**, each with its `ref`. Don't edit these
+   files. [extract.md](references/extract.md) lists what it reads and how it
+   sorts failures.
 2. **Plan** every feature: [mapping.md](references/mapping.md), with the stage
    references for payload shapes: [execute.md](references/execute.md) (policies
    and domains), [ssl.md](references/ssl.md) (certificates), [waf.md](references/waf.md)
    (security rules). Write `plan/steps.json`, `plan/payloads/` and
    `plan/report.json` exactly as [plan-format.md](references/plan-format.md)
    describes. Every write goes in `steps.json`; don't send any of them yourself.
-3. **Preview**: `bpctl migrate apply migration/<zone> --config …`. It checks the
-   plan and dry-runs every write. Fix what it reports and preview again until
-   `"ok": true`.
-4. **Report**: `bpctl migrate report migration/<zone>`, then open
+3. **Check**: `bpctl migrate check migration/<zone>`. It lists, one line each,
+   what the plan still gets wrong — a coverage unit no report item cites, an
+   item with no source or no steps, a WAF allow rule with no Cloudflare skip
+   behind it, bot classification switched on, an access rule that wouldn't
+   apply. **Fix every error and check again until `"ok": true`.** Don't argue
+   with it or work around it: each error is a real gap in the report or a
+   change the customer didn't have on Cloudflare.
+4. **Preview**: `bpctl migrate apply migration/<zone> --config …`. It runs the
+   check again and dry-runs every write. Fix what it reports and preview again
+   until `"ok": true`.
+5. **Report**: `bpctl migrate report migration/<zone>`, then open
    `report.html` for the user (`open` on macOS, `xdg-open` on Linux).
 
 These questions have defaults; use them rather than asking:
@@ -145,7 +174,7 @@ In **migrate** mode, give the user one short summary and ask once:
 
 ### Then, without stopping
 
-5. On a clear yes, run **one** command, in the background (certificate waits take
+6. On a clear yes, run **one** command, in the background (certificate waits take
    about 20 minutes, longer than a tool call may run):
 
    ```bash
@@ -154,17 +183,21 @@ In **migrate** mode, give the user one short summary and ask once:
 
    Claude Code shows its approval prompt for it once: that is the approval
    being recorded. Send nothing else live during the run.
-6. When it finishes it renders the report itself. If it reports problems, read
+7. When it finishes it renders the report itself. If it reports problems, read
    them (`bpctl migrate status migration/<zone>`), fix the plan, preview again,
    and ask the user once more — naming the fixes — before
    `--live --retry-failed`. A stopped or interrupted run resumes with the same
    command; done steps are never sent twice.
-7. Open `report.html` and tell the user, in a few lines: hosts live, approximate,
+8. Open `report.html` and tell the user, in a few lines: hosts live, approximate,
    not migrated and the main reasons, and what is theirs to do.
 
 ## Reporting
 
-Every feature the zone uses goes in exactly one item of `report.json`:
+Every feature the zone uses goes in exactly one item of `report.json`, and
+every unit in `coverage.json` is cited by some item's `cloudflare_refs` — its
+`ref`, or the rule's own description. A product that doesn't move at all can
+be one `not_migrated` item citing its section (`waiting_rooms`), or a line of
+`stays_on_cloudflare` (Email Routing). `bpctl migrate check` holds you to this.
 
 - **migrated** — configured exactly as on Cloudflare.
 - **approximate** — no exact BytePlus field, so the closest equivalent is built

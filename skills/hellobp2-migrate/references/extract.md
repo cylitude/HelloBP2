@@ -1,7 +1,20 @@
 # Stage 1 — Extract the Cloudflare zone
 
-Everything in this stage is a read. Write the result to
-`migration/<zone>/inventory.json`; every later stage works from that file.
+**`bpctl migrate extract migration/<zone> --zone <zone>`** (through MCP,
+`migration_extract {zone}`) does everything on this page in one run: every
+read below, saved to `raw/`, failures sorted per §4, Logpush credentials
+stripped per §5, `inventory.json` per the last section, and `coverage.json`.
+Use it; don't read the zone call by call. This page is what it reads and why —
+for reading one more section by hand (save it under `raw/extra-<name>.json`
+and cite it in the report), or to understand an `errors` or `notes` line.
+
+Everything in this stage is a read. Every later stage works from
+`migration/<zone>/inventory.json`.
+
+**`coverage.json`** lists each thing in the extract the report must account
+for — every ruleset rule (zone and account), page rule, IP / User-Agent /
+lockdown rule, proxied host, product in use, managed header and section that
+could not be read — with the `ref` to cite in `cloudflare_refs`.
 
 ## 1. Check the token
 

@@ -160,7 +160,7 @@ class CloudflareClient:
         audit = None
         if write:
             audit = {
-                "surface": self.surface,
+                "surface": "mcp" if self.surface == "cli" and guard.in_connector_process() else self.surface,
                 "service": "cloudflare",
                 "action": f"{method} {path}",
                 "account": guard.account_label(self.credentials),
