@@ -28,7 +28,8 @@ primitives, from the `hellobp2` skill:
 
 ```bash
 bpctl migrate extract migration/<zone> --zone <zone>   # read the whole zone (reads only)
-bpctl migrate draft   migration/<zone>                 # start the plan: one todo item per feature
+bpctl migrate draft   migration/<zone>                 # write the fixed-rule plan; the rest is todo
+bpctl migrate policy  migration/<zone> --body-file F   # add a host's own rules to its delivery policy
 bpctl migrate check   migration/<zone>                 # what your plan still gets wrong
 bpctl migrate apply   migration/<zone>                 # check + preview the plan you wrote; --live runs it
 bpctl migrate report  migration/<zone>                 # report.html + report.md
@@ -46,6 +47,7 @@ the connector's tools, and the same plan runner does the live work:
 |---|---|
 | `bpctl migrate extract migration/<zone> --zone <zone>` | `migration_extract {zone}` |
 | `bpctl migrate draft migration/<zone>` | `migration_draft {zone}` |
+| `bpctl migrate policy migration/<zone> --body-file F` | `migration_add_to_policy {zone, hosts, fields}` |
 | reading `inventory.json`, `coverage.json`, `raw/…` | `migration_read {zone, path}` (no `path`: list the folder) |
 | deciding items in `plan/report.json` | `migration_update {zone, items: [{ref, status, byteplus, why, steps, …}]}` — a batch at a time |
 | writing `plan/steps.json`, `plan/payloads/…` | `migration_save {zone, path, content}` — one call per file |
@@ -135,17 +137,28 @@ skill's gotchas, "Feature flags"). The extract saves the flags as
    check: it may follow older mapping rules. The extract moves anything already
    in the folder to `archive/<time>/`, and `bpctl migrate check` refuses a plan
    written before the extract or by a different HelloBP version.
-2. **Draft**: `bpctl migrate draft migration/<zone>`. It writes
-   `plan/report.json` with one item per coverage unit and switched-on setting,
-   each `"status": "todo"` with its `ref`, and an empty `plan/steps.json`.
+2. **Draft**: `bpctl migrate draft migration/<zone>`. It writes the part of
+   the plan that follows fixed rules, and decides the items it carries
+   (`"decided_by": "draft"`): free certificates and their validation records,
+   the encryption policy, **one delivery policy per proxied host** (origin —
+   in-zone CNAMEs followed — origin protocol, IPv6, WebSocket, timeout,
+   compression, zone-wide cache and nosniff), the domains, HTTPS on, and WAF
+   onboarding when the zone has security rules. Pages, Worker (`AAAA 100::`),
+   mTLS and Access hosts are held back with the reason. Every rule, product and
+   setting that needs judgment is an item with `"status": "todo"`. Change a
+   draft decision only if the playbook says otherwise for this zone.
 3. **Plan** every item: [mapping.md](references/mapping.md), with the stage
    references for payload shapes: [execute.md](references/execute.md) (policies
    and domains), [ssl.md](references/ssl.md) (certificates), [waf.md](references/waf.md)
    (security rules). Replace each todo with your decision — status, BytePlus
    target, why, the steps that carry it — editing `plan/report.json` directly or
    with `bpctl migrate update migration/<zone> --body-file decisions.json`
-   (`{"items": [{"ref": …, "status": …}]}`), a batch at a time. Write
-   `plan/steps.json` and `plan/payloads/` exactly as
+   (`{"items": [{"ref": …, "status": …}]}`), a batch at a time. A host-scoped
+   rule the delivery policy can express goes into each of its hosts' policies
+   with `bpctl migrate policy migration/<zone> --body-file rule.json`
+   (`{"hosts": [...], "fields": {"RedirectionRewrite": …}}`) — it returns the
+   step ids to cite. Rules Engine and WAF rule steps go **after** the drafted
+   steps in `plan/steps.json`, laid out exactly as
    [plan-format.md](references/plan-format.md) describes. Several items may
    share steps; keep each item's `ref`. Every write goes in `steps.json`; don't
    send any of them yourself.
@@ -230,7 +243,15 @@ be one `not_migrated` item citing its section (`waiting_rooms`), or a line of
   - `no_equivalent`: BytePlus has nothing like it;
   - `flag_off`: needs a BytePlus feature switched on (name the `flag`, and add it
     to `account_requests`);
-  - `needs_person`: has an equivalent, but needs a person or a console step;
+  - `needs_person`: has an equivalent, but needs a decision only the customer
+    can make, or a console step — name it in `why`. **Not** "verify after the
+    run": checks to do later go in `notes`, and the item migrates. A proxied
+    host always migrates with the origin Cloudflare uses (placeholder and
+    documentation addresses included), unless it is held back for mTLS,
+    Cloudflare Access, a Worker or Pages project, or the user's choice; settings
+    with a direct field (Always Use HTTPS, TLS versions, HTTP/3, Brotli, IPv6,
+    SSL mode, WebSockets, HSTS) migrate. The check refuses a plan that holds
+    these back, or that leaves more than a third of its items `needs_person`;
   - `cloudflare_only`: Waiting Rooms, Spectrum, Zaraz, Page Shield, Cache
     Reserve, Network Error Logging, Access / Zero Trust, Custom Hostnames, DDoS
     L7 overrides, Snippets, leaked-credential checks;

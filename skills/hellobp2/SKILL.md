@@ -357,8 +357,8 @@ than guessing — each service's `doc` URL is in `bpctl services --json`.
 Use the **`hellobp2-migrate`** skill. It is the complete procedure for moving a
 zone's configuration 1:1 — extract the zone, plan and report coverage, execute
 and validate, certificates, and WAF rules. `bpctl migrate extract` reads the
-zone, `bpctl migrate draft` starts the plan with one item per Cloudflare
-feature, you decide each one, `bpctl migrate check` holds the plan to coverage
+zone, `bpctl migrate draft` writes the fixed-rule part of the plan and
+leaves every rule that needs judgment todo, you decide each one, `bpctl migrate check` holds the plan to coverage
 and safety rules, `bpctl migrate apply` runs the whole plan with one approval,
 and `bpctl migrate report` draws `report.html`. DNS stays on Cloudflare unless the
 user asks otherwise. Its certificate and WAF stages also work on their own,

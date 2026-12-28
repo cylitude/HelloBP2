@@ -445,7 +445,7 @@ HelloBP2/
 ├── skills/
 │   ├── hellobp2/              BytePlus: SKILL.md, references/, scripts/bpctl
 │   └── hellobp2-migrate/      Cloudflare → BytePlus playbooks — no code
-└── tests/                     253 tests, incl. signature parity with the SDK
+└── tests/                     265 tests, incl. signature parity with the SDK
 ```
 
 </details>

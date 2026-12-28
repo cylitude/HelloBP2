@@ -418,5 +418,5 @@ say "  2. ${DIM}/hellobp2:assess <zone> <account>${RST}   in Claude Code: what w
 say "  3. ${DIM}/hellobp2:migrate <zone> <account>${RST}  the whole migration, one approval, then report.html"
 say ""
 say "Other agents: \"Use HelloBP to migrate <zone> to BytePlus with account <account>.\""
-say "Check: ${DIM}bpctl --version${RST} → bpctl 2.4.0"
+say "Check: ${DIM}bpctl --version${RST} → bpctl 2.5.0"
 say ""

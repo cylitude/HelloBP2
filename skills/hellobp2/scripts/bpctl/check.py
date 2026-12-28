@@ -351,6 +351,80 @@ def _is_allow_step(step: dict) -> bool:
     return str(body.get("AclType", "")).lower() == "allow" or any(k == "PermitFeature" for _, k, _ in _walk(body))
 
 
+# Zone settings with a direct BytePlus field (mapping.md "Zone settings"): they
+# always carry across, so they are never "needs a person" or "no equivalent".
+DIRECT_SETTINGS = {"always_use_https", "min_tls_version", "tls_1_3", "http3", "brotli", "ipv6", "ssl",
+                   "websockets", "security_header"}
+# The only reasons mapping.md gives for holding a proxied host back.
+HOST_HOLD = re.compile(r"mtls|client cert|cloudflare access|zero trust|worker|pages|placeholder|"
+                       r"nothing attached|left (it )?out|user (chose|declined|asked)", re.I)
+# What can hold a direct setting back: no certificate can be issued (TLS settings
+# bind to one) or a BytePlus feature flag is off.
+SETTING_HOLD = re.compile(r"\bCAA\b|can(no|')t be issued|issu\w* (is |was )?(blocked|refused|impossible)|"
+                          r"feature flag|flag_off|not enabled on (the|this) (BytePlus )?account", re.I)
+# Above this share of decided items, "needs a person" is deferral, not judgment.
+MAX_NEEDS_PERSON = 0.34
+# Of the zone's rules, at most this share may be held back (needs_person or no_equivalent).
+MAX_RULES_HELD = 0.5
+# Cloudflare rule actions BytePlus always has a home for (a policy field or the Rules Engine).
+ALWAYS_MAPS = {"redirect": "RedirectionRewrite or the Rules Engine", "rewrite": "the header, URL or "
+               "origin rewrite fields, or the Rules Engine", "route": "Origin / OriginHost / OriginRewrite",
+               "compress_response": "Compression"}
+CERT_BLOCKED = re.compile(r"\bCAA\b", re.I)
+NEEDS_CERT = re.compile(r"certificate", re.I)
+
+
+def deferral_problems(items: list, units: list) -> list:
+    """Items held back that the playbook says carry across."""
+    problems = []
+    hosts = {u["ref"].lower() for u in units if u.get("kind") == "host"}
+    held = [i for i in items if i.get("status") == "not_migrated" and i.get("reason") in ("needs_person",
+                                                                                          "no_equivalent")]
+    # Issuance blocked somewhere in the plan (a CAA record that excludes the
+    # BytePlus CA): then TLS settings that bind to a certificate wait for it.
+    cert_blocked = any(CERT_BLOCKED.search(f"{i.get('why', '')} {i.get('feature', '')}") for i in held)
+    for item in held:
+        refs = {str(r).lower() for r in item.get("cloudflare_refs") or []}
+        label = str(item.get("ref") or item.get("feature") or "?")[:60]
+        text = f"{item.get('why', '')} {item.get('byteplus', '')} {item.get('notes', '')} {item.get('action', '')}"
+        direct = refs & DIRECT_SETTINGS
+        if direct and refs <= DIRECT_SETTINGS | {str(item.get("ref") or "").lower()} \
+                and not SETTING_HOLD.search(text) and not (cert_blocked and NEEDS_CERT.search(text)):
+            problems.append(f"{label}: {', '.join(sorted(direct))} has a direct BytePlus field (topic "
+                            "migrate-mapping, zone settings) — it migrates; put any follow-up check in notes. "
+                            "Hold it back only if no certificate can be issued or a feature flag is off, and say so")
+        own_hosts = refs & hosts      # the item is the host itself, not a rule scoped to it
+        if own_hosts and item.get("reason") == "needs_person" and not HOST_HOLD.search(text):
+            problems.append(f"{label}: a proxied host migrates with the origin Cloudflare uses, whatever it "
+                            "is (placeholder and documentation addresses included — never invent one). Hold "
+                            "a host back only for mTLS, Cloudflare Access, a Worker or Pages project, a "
+                            "placeholder with nothing attached, or the user leaving it out, and say which")
+    rule_units = {u["ref"]: u for u in units if u.get("kind") == "rule"}
+    rule_items = [i for i in items if any(str(r) in rule_units for r in i.get("cloudflare_refs") or [])]
+    for item in rule_items:
+        if item.get("status") == "not_migrated" and item.get("reason") == "no_equivalent":
+            acts = {rule_units[str(r)].get("action") for r in item.get("cloudflare_refs") or []
+                    if str(r) in rule_units} & set(ALWAYS_MAPS)
+            for act in sorted(acts):
+                problems.append(f"{str(item.get('feature') or item.get('ref'))[:60]}: Cloudflare {act} rules "
+                                f"always have a BytePlus home ({ALWAYS_MAPS[act]}; topic migrate-mapping) — "
+                                "migrate it, or approximate it and say what differs")
+    held_rules = [i for i in rule_items if i.get("status") == "not_migrated"
+                  and i.get("reason") in ("needs_person", "no_equivalent")]
+    if len(rule_items) >= 8 and len(held_rules) > MAX_RULES_HELD * len(rule_items):
+        problems.append(f"{len(held_rules)} of the zone's {len(rule_items)} rules are held back (needs_person or "
+                        "no_equivalent). Map each one with topic migrate-mapping: a policy field, the Rules "
+                        "Engine or a WAF rule — approximate when it isn't exact, and say what differs")
+    decided = [i for i in items if i.get("status") in STATUSES]
+    needs = [i for i in decided if i.get("status") == "not_migrated" and i.get("reason") == "needs_person"]
+    if len(decided) >= 8 and len(needs) > MAX_NEEDS_PERSON * len(decided):
+        problems.append(f"{len(needs)} of {len(decided)} items are needs_person. needs_person is only for a "
+                        "decision the customer must make (name it in why); a feature the playbook maps "
+                        "migrates or is approximate, with its steps — checks to do after the run go in notes, "
+                        "not in the status")
+    return problems
+
+
 def stale_plan(root: Path) -> list:
     """A plan that is not from this extract by this HelloBP, as errors to fix.
 
@@ -455,6 +529,7 @@ def check(root: Path, *, catalog=None) -> dict:
                       f"include {unit['ref']!r}")
     if len(missing) > MAX_LISTED:
         errors.append(f"… and {len(missing) - MAX_LISTED} more not in the report (coverage.json)")
+    errors += deferral_problems(items, units)
     if not have_inventory:
         warnings.append("no inventory.json: coverage was not checked")
     else:

@@ -240,6 +240,7 @@ def test_protocol_plumbing(env):
     assert {t["name"] for t in tools} == {"hellobp_status", "byteplus_catalog", "byteplus_call",
                                           "cloudflare_call", "cloudflare_profiles", "hellobp_reference",
                                           "migration_extract", "migration_draft", "migration_update",
+                                          "migration_add_to_policy",
                                           "migration_check", "migration_save", "migration_read", "migration_preview",
                                           "migration_apply", "migration_status", "migration_verify", "migration_report"}
     # No tool lets the agent pick the account or arm writes.
@@ -746,3 +747,14 @@ def test_a_connector_running_old_code_refuses_until_restarted(tmp_path, monkeypa
     assert not out["ok"] and "restart the HelloBP connector" in out["error"]
     status = call("hellobp_status")
     assert not status["ok"] and "restart" in status["error"] and status["hellobp_version"]
+
+
+def test_every_listed_tool_can_be_called(env, tmp_path):
+    """A tool in tools/list that the dispatcher doesn't know answers "unknown tool"."""
+    server = mcp.Server(config_path=str(env.account), work_dir=str(tmp_path / "work"))
+    tools = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+    for tool in tools:
+        reply = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                               "params": {"name": tool["name"], "arguments": {}}})
+        text = json.dumps(reply)
+        assert "nknown tool" not in text, f"{tool['name']} is listed but not dispatched"

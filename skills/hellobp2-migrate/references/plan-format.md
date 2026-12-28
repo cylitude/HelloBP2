@@ -254,7 +254,13 @@ Never delete a record this migration didn't create.
 
 ## `report.json`
 
-`bpctl migrate draft` (`migration_draft`) starts this file for you: one item
+`bpctl migrate draft` (`migration_draft`) writes the fixed-rule part of
+`steps.json` and `payloads/` (certificates, encryption policy, one delivery
+policy per host, domains, HTTPS, WAF onboarding — step ids `c01`, `enc`,
+`p-<host>`, `d-<host>`, `h-<host>`, `waf-on`) and decides the items they
+carry. Add a host-scoped rule to its hosts' policies with `bpctl migrate
+policy` (`migration_add_to_policy`); add Rules Engine and WAF steps after the
+drafted ones. It also starts this file for you: one item
 per unit in `coverage.json` and per switched-on setting, each with
 `"status": "todo"` and a `ref`. Replace every todo with your decision, keeping
 the `ref` — by editing the file or with `bpctl migrate update` /

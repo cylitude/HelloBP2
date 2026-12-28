@@ -279,6 +279,16 @@ def test_extracting_again_moves_the_old_plan_aside(extracted):
     assert not check.check(root)["ok"]
 
 
+def test_reports_archived_by_an_older_helloBP_are_stamped_on_the_next_extract(extracted):
+    root, _, _ = extracted
+    old = root / "archive" / "20200101-000000"
+    old.mkdir(parents=True)
+    (old / "report.md").write_text("an old report, never stamped")
+    extract.Extractor(FakeCF(), root).run("example.com")
+    assert not (old / "report.md").exists()
+    assert (old / "report-ARCHIVED.md").read_text().startswith("> **ARCHIVED — NOT VALID.")
+
+
 def test_a_first_extract_archives_nothing(extracted):
     _, _, summary = extracted
     assert summary["archived"] is None
@@ -333,9 +343,13 @@ def test_draft_lists_every_unit_as_todo_and_check_refuses_it(extracted):
     out = draft.draft(root)
     report = json.loads((root / "plan" / "report.json").read_text())
     units = {u["ref"] for u in check.coverage_units(root)}
-    assert units <= {i["ref"] for i in report["items"]} and out["todo"] == len(report["items"])
-    assert any(i["ref"] == "always_use_https" for i in report["items"]), "a switched-on setting is an item"
-    assert json.loads((root / "plan" / "steps.json").read_text())["steps"] == []
+    by_ref = {i["ref"]: i for i in report["items"]}
+    assert units <= set(by_ref) and out["todo"] + out["decided"] == len(report["items"])
+    # The fixed-rule part is written and decided; the rules stay todo.
+    assert by_ref["shop.example.com"]["status"] == "migrated" and by_ref["always_use_https"]["status"] == "migrated"
+    assert by_ref[CACHE_RULE["id"]]["status"] == "todo"
+    ids = [s["id"] for s in json.loads((root / "plan" / "steps.json").read_text())["steps"]]
+    assert {"c01", "enc", "p-shop", "d-shop", "h-shop"} <= set(ids)
     result = check.check(root)
     assert not result["ok"] and "still todo" in result["errors"][0]
     with pytest.raises(draft.DraftError, match="already exists"):
@@ -346,13 +360,14 @@ def test_update_fills_items_by_ref_until_none_are_todo(extracted):
     from bpctl import draft
     root, _, _ = extracted
     draft.draft(root)
-    refs = [i["ref"] for i in json.loads((root / "plan" / "report.json").read_text())["items"]]
+    refs = [i["ref"] for i in json.loads((root / "plan" / "report.json").read_text())["items"]
+            if i["status"] == "todo"]
     out = draft.update_items(root, [{"ref": refs[0], "status": "not_migrated", "reason": "needs_person",
                                      "why": "x"}, {"ref": "no-such-ref", "status": "migrated"},
                                     {"ref": refs[1], "colour": "red"}])
     assert out["updated"] == 1 and out["unknown_refs"] == ["no-such-ref"] and out["refused"]
     assert out["todo_left"] == len(refs) - 1
-    out = draft.update_items(root, [{"ref": r, "status": "not_migrated", "reason": "needs_person", "why": "x"}
+    out = draft.update_items(root, [{"ref": r, "status": "not_migrated", "reason": "cloudflare_only", "why": "x"}
                                     for r in refs[1:]], stays_on_cloudflare=["DNS"])
     assert out["ok"] and out["todo_left"] == 0
     assert check.check(root)["ok"], check.check(root)["errors"]
@@ -429,3 +444,56 @@ def test_read_time_stamps_alone_do_not_discard_a_plan(extracted):
     inv["extracted_at"] = "2997-01-01T00:00:00Z"
     (root2 / "inventory.json").write_text(json.dumps(inv, indent=1) + "\n")
     assert extract.Extractor(stamped, root2).run("example.com")["plan_kept"] is True
+
+
+# ── holding back what the playbook says carries across ───────────────────────
+
+HOST_UNITS = [{"ref": "shop.example.com", "kind": "host"}]
+
+
+def _held(ref, why, reason="needs_person", **extra):
+    return {"ref": ref, "feature": ref, "status": "not_migrated", "reason": reason, "why": why,
+            "cloudflare_refs": [ref], **extra}
+
+
+def test_a_host_is_not_held_for_its_origin_to_be_verified():
+    problems = check.deferral_problems([_held("shop.example.com", "documentation IP; supply the real origin")],
+                                       HOST_UNITS)
+    assert problems and "never invent one" in problems[0]
+    for why in ("client certificates from Cloudflare's managed CA (mTLS)", "a Pages project behind it",
+                "placeholder with nothing attached; the user chose to skip it"):
+        assert check.deferral_problems([_held("shop.example.com", why)], HOST_UNITS) == [], why
+
+
+def test_a_rule_scoped_to_a_host_is_not_a_host_hold():
+    rule = _held("r-rate-1", "ASN is not a BytePlus counting key", hosts=["shop.example.com"])
+    assert check.deferral_problems([rule], HOST_UNITS) == []
+
+
+def test_direct_settings_migrate_unless_a_certificate_or_flag_blocks_them():
+    assert "direct BytePlus field" in check.deferral_problems([_held("http3", "verify after onboarding")], [])[0]
+    assert check.deferral_problems([_held("http3", "needs the BytePlus feature flag Quic")], []) == []
+    caa = _held("certificates", "CAA allows only another CA, so none can be issued")
+    tls = _held("min_tls_version", "binds only together with a certificate")
+    assert check.deferral_problems([caa, tls], []) == []
+    assert check.deferral_problems([tls], []), "without a recorded blocker, 'needs a certificate' is not enough"
+
+
+def test_deferring_most_of_the_plan_is_refused():
+    items = [_held(f"r{n}", "decide later") for n in range(6)] + \
+            [{"ref": f"m{n}", "status": "migrated", "steps": ["001"], "cloudflare_refs": [f"m{n}"]} for n in range(6)]
+    problems = check.deferral_problems(items, [])
+    assert any("6 of 12 items are needs_person" in p for p in problems)
+    assert any("4 of 10" in p for p in check.deferral_problems(items[2:], []))   # over a third
+    assert check.deferral_problems(items[4:], []) == []                         # 2 of 8 is fine
+
+
+def test_rules_that_always_map_are_not_no_equivalent_and_most_rules_are_not_held():
+    units = [{"ref": f"r{n}", "kind": "rule", "action": "redirect" if n == 0 else "block"} for n in range(10)]
+    redirect = _held("r0", "no exact field", reason="no_equivalent")
+    assert any("always have a BytePlus home" in p for p in check.deferral_problems([redirect], units))
+    blocks = [_held(f"r{n}", "no JA4 condition", reason="no_equivalent") for n in range(1, 7)]
+    moved = [{"ref": f"r{n}", "status": "migrated", "steps": ["1"], "cloudflare_refs": [f"r{n}"]}
+             for n in range(7, 10)]
+    assert any("rules are held back" in p for p in check.deferral_problems(blocks + moved, units))
+    assert check.deferral_problems(blocks[:4] + moved, units) == []

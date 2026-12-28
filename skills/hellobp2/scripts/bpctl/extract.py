@@ -258,6 +258,9 @@ class Extractor:
                 f"{self.root} holds a migration that was applied live (run/state.json). Extracting "
                 "again here would separate that run from its plan. Check it with verify, remove it "
                 "with teardown, or have the person move the folder aside, then extract again.")
+        # Reports archived before they were stamped (older HelloBP) get stamped now.
+        for report in (self.root / "archive").glob("**/report.md") if self.root.is_dir() else []:
+            _mark_superseded(report.parent)
         old = [p for p in self.root.iterdir() if p.name != "archive"] if self.root.is_dir() else []
         if not old:
             return None

@@ -23,8 +23,9 @@ Commands:
     bpctl mcp                        run as an MCP server over stdio
     bpctl setup [name]               save and check a customer's keys (you, in a terminal)
     bpctl migrate extract <dir> --zone Z   read a whole Cloudflare zone (reads only)
-    bpctl migrate draft <dir>        start the plan: one todo item per Cloudflare feature
+    bpctl migrate draft <dir>        start the plan: the fixed-rule steps, and todo items for the rest
     bpctl migrate update <dir> --body-file F   record decisions for items, by ref
+    bpctl migrate policy <dir> --body-file F   add a host-scoped rule to hosts' delivery policies
     bpctl migrate check <dir>        hold the plan to coverage and safety rules
     bpctl migrate apply <dir>        check, preview, then run (--live) an agent-written plan
     bpctl migrate status|report <dir>
@@ -55,7 +56,7 @@ from . import extract as extract_mod
 from .config import account_files, connector_only_in, load_cloudflare_credentials, load_credentials, mask, resolve_live
 from .services import SERVICES, resolve, service_table
 
-VERSION = "2.4.0"
+VERSION = "2.5.0"
 
 # The skill directory: .../skills/hellobp2/, two levels above this module
 # (bpctl/ -> scripts/ -> hellobp2/). Reference files are resolved from here.
@@ -999,14 +1000,27 @@ def cmd_migrate(args) -> int:
     except SystemExit as exc:
         return _fail(str(exc))
 
+    if args.step == "policy":
+        from . import scaffold
+        if not args.body_file:
+            return _fail('policy needs --body-file with {"hosts": [...], "fields": {...}}')
+        try:
+            body = _decode_json(Path(args.body_file).read_text(encoding="utf-8"), "--body-file")
+            result = scaffold.add_to_policy(root, body.get("hosts"), body.get("fields"))
+        except (scaffold.ScaffoldError, ValueError, OSError, AttributeError) as exc:
+            return _fail(str(exc))
+        return _emit(result, code=0 if result["ok"] else 1)
+
     if args.step in ("draft", "update"):
         from . import draft as draft_mod
         try:
             if args.step == "draft":
                 result = draft_mod.draft(root)
                 result.pop("refs", None)
-                result["next"] = (f"decide every item: edit {args.dir}/plan/report.json, or "
-                                  f"`bpctl migrate update {args.dir} --body-file decisions.json`; then check")
+                result["next"] = (result["next"].replace("migration_add_to_policy", f"`bpctl migrate policy {args.dir} --body-file rule.json` ({{hosts, fields}})")
+                                  .replace("migration_update", f"`bpctl migrate update {args.dir} --body-file decisions.json`")
+                                  .replace("migration_save", "a file under plan/")
+                                  .replace("topic migrate-mapping", "skills/hellobp2-migrate/references/mapping.md"))
             else:
                 if not args.body_file:
                     return _fail("update needs --body-file with {\"items\": [{\"ref\": ..., \"status\": ...}]}")
@@ -1333,7 +1347,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("migrate", parents=[common],
                        help="extract a Cloudflare zone, check and run an agent-written plan, report")
-    p.add_argument("step", choices=["extract", "draft", "update", "check", "apply", "status", "verify", "report"])
+    p.add_argument("step", choices=["extract", "draft", "update", "policy", "check", "apply", "status", "verify", "report"])
     p.add_argument("--body-file", help="update: JSON {items: [{ref, status, byteplus, why, steps, ...}]}")
     p.add_argument("dir", help="the migration folder, e.g. migration/example.com")
     p.add_argument("--zone", help="extract: the Cloudflare zone name, e.g. example.com")

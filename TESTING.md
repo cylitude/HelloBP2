@@ -941,3 +941,34 @@ draft 71 items → update all → check ok (53/53) → report names its extract 
 second extract with Cloudflare unchanged keeps the plan → check ok.
 
 253 tests.
+
+### 24.3 The same result from weaker agents (2.5.0, 2026-12-29)
+
+Doubao, through the connector with 2.4.0, scored **18/69** on the Free-plan
+test zone. It used the connector correctly and wrote nothing, but it made 34
+calls against Claude's ~78, wrote **0 steps**, and filed 70 of 71 items
+`not_migrated`, 59 as `needs_person` — 27 of them items it called "direct" itself,
+held back because the test zone's origins are documentation addresses. Claude,
+with the same connector, tools and zone, scored 69/69. So the gap was the
+model, not the channel: writing ~90 payloads by hand is where models diverge.
+
+| Change | Where |
+|---|---|
+| `migrate draft` / `migration_draft` writes the fixed-rule plan and decides its items: free certificates (CAA checked), the encryption policy, one delivery policy per proxied host (origin with in-zone CNAMEs followed, protocol, IPv6, WebSocket, timeout, compression, zone-wide cache, nosniff), domains, HTTPS, WAF onboarding. Pages, Worker (`AAAA 100::`), mTLS, Access and already-on-BytePlus hosts are held with the reason | `scaffold.py` |
+| `migrate policy` / `migration_add_to_policy` adds a host-scoped rule to its hosts' policies (Cache/BrowserCache ahead of the zone-wide rules, headers with the same condition in one entry, access lists joined, a conflicting RuleType refused) and returns the step ids to cite | `scaffold.py` |
+| The check refuses deferring what the playbook maps: a proxied host held for anything but mTLS, Access, a Worker/Pages project or the user's choice; a direct setting held without a certificate or flag blocker; a redirect, rewrite, origin or compression rule called `no_equivalent`; more than a third of items `needs_person`; more than half the zone's rules held | `check.py` |
+| Archived reports from older versions get the "not valid" stamp on the next extract | `extract.py` |
+| Every tool the connector lists is dispatched (a test calls each one; the first Haiku run found `migration_add_to_policy` listed but not wired) | `mcp.py`, tests |
+
+All 16 earlier Claude plans still pass the new rules; the two plans that
+deferred everything fail them.
+
+**Weaker-agent stand-in:** Claude **Haiku**, connector tools only, the user's
+one-line Doubao prompt, read-only, subscription (`apiKeySource: none`): 60 turns,
+5.3 minutes, 16 `migration_add_to_policy` calls, check clean (53/53), preview
+clean (66 steps), report rendered — **61/69**. The 8 differences are judgment
+calls: RD01, RD06, CA03, CA04 (Rules Engine rules held as needs_person), IA2,
+IA3 (IP group / allow held), and CF02, WC01 reported migrated where the key says
+approximate. Audit log unchanged (no writes).
+
+265 tests.

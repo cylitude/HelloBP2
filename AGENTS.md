@@ -32,7 +32,7 @@ Otherwise call the script directly — it needs no installation:
 python3 <repo>/skills/hellobp2/scripts/bpctl.py --version
 ```
 
-Expected: `bpctl 2.4.0`. Resolve the path once and reuse it; your working
+Expected: `bpctl 2.5.0`. Resolve the path once and reuse it; your working
 directory is usually the user's project, not this repo.
 
 ## Credentials
@@ -275,12 +275,19 @@ answer:
    here, even when the folder already holds a plan or a report: the extract
    moves everything earlier to `archive/`, and you write a new plan. Never read
    or reuse anything in `archive/`.
-3. `bpctl migrate draft migration/<zone>` — writes `plan/report.json` with one
-   `"status": "todo"` item per Cloudflare feature, and an empty `plan/steps.json`.
+3. `bpctl migrate draft migration/<zone>` — writes the fixed-rule part of the
+   plan (certificates, encryption policy, one delivery policy per host, domains,
+   HTTPS, WAF onboarding) and decides the items it carries; every rule that needs
+   judgment is a `"status": "todo"` item in `plan/report.json`. Put a host's own
+   rules into its policy with `bpctl migrate policy migration/<zone> --body-file
+   rule.json` (`{"hosts": [...], "fields": {...}}`).
    Decide every item (status, BytePlus target, why, steps), editing the file or
    with `bpctl migrate update migration/<zone> --body-file decisions.json`, and
    write `plan/steps.json` and `plan/payloads/`
-   (`skills/hellobp2-migrate/references/plan-format.md`).
+   (`skills/hellobp2-migrate/references/plan-format.md`). Migrate what the
+   playbook maps, with its steps: every proxied host (placeholder origins
+   included) and every setting with a direct BytePlus field. `needs_person` is
+   only for a decision the customer must make; checks for later go in `notes`.
 4. `bpctl migrate check migration/<zone>` — fix every error (items still todo
    included) and check again until `"ok": true`. Every unit in `coverage.json`
    must be cited.
