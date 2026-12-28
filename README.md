@@ -321,7 +321,7 @@ approximate, what didn't and why.
 |---|---|
 | A — Claude Code | Claude Code asks the operator for every `--live` command, through the plugin's hook |
 | B — terminal agents | `bpctl` only previews unless the agent adds `--live`; HelloBP's own prompt is Claude Code only, so keep the agent's "ask before running commands" setting on |
-| C — MCP | preview-only unless the operator allows writes; then each write needs a confirmation for that exact request |
+| C — MCP | preview-only unless the operator allows writes; then each write needs a confirmation for that exact request, and a migration one confirmation for the whole previewed plan |
 
 On any route, an account can be locked to reads only: add `"read_only": true`
 to `~/.hellobp/acme.json`, or set `HELLOBP_READ_ONLY=1`. Unlock it for the

@@ -812,3 +812,32 @@ wrong, 0 missing. The 5 partly rows are rules split into parts, each part
 checked by hand: cache rules whose TTL and `utm_*` exclusion migrate exactly
 while header, cookie and device keys don't; Cache Reserve; a managed transform
 whose header removal migrates exactly.
+
+## 24. Migration over MCP, fresh agent with only the connector (2026-12-28)
+
+New connector tools run a migration plan the way `bpctl migrate apply` does:
+`migration_save` / `migration_read` (the zone's folder), `migration_preview`
+(dry run, one token bound to the plan's hash), `migration_apply` (detached
+live run), `migration_status`, `migration_report`. The agent cannot write
+`run/`, `preview/` or the rendered report.
+
+Test: a fresh agent with **only** the HelloBP MCP tools (no shell, no file
+access), connector preview-only, on the synthetic Enterprise zone of §23.
+
+- Run 1 (12 min, preview clean): 67 ok, 5 partly, 5 wrong. Cause: the client
+  moved the 55 KB mapping playbook into a side file and showed its first 2 KB;
+  an agent without file access never saw the rest. Fixes: long reference
+  topics now come in parts of at most 20,000 characters; every playbook file
+  is served (plan-format.md was missing); three general rules — a host whose
+  access control BytePlus can't enforce is not created at all, no certificate
+  means the host's TLS settings are not migrated, a conditional resolve
+  override becomes `ConditionalOrigin` (approximate).
+- Run 2 (12 min, 104 steps, preview clean, audit log unchanged): 72 ok,
+  4 partly (checked by hand), 1 wrong — the shop cache-key item was correctly
+  not migrated but had no `cloudflare_refs`, so it couldn't be traced.
+  `partners` is left out, strict SSL and the EU origin rule are planned, the
+  only allow rule is the full managed-rules skip. Preview and report now name
+  any item without `cloudflare_refs`.
+
+Not covered: Doubao Work itself, and a live run through `migration_apply`
+(covered offline by the tests, including one real detached process).

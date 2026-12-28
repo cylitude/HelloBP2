@@ -28,11 +28,28 @@ A migration runs **straight through with two checkpoints**: the credentials
 are ready, and the user approves the plan once. Don't stop between stages to ask
 questions the defaults below already answer.
 
-**Through MCP** (Doubao Work, Claude Desktop, Cursor) there is no plan runner
-yet: the primitives are `cloudflare_call`, `byteplus_call` and
-`hellobp_reference {topic: "migrate-…"}`, and every write takes a preview and a
-`confirm_token` used only after the user approves that exact request. Approve a
-whole stage's payloads at once, never carry one stage's approval into the next.
+**Through MCP** (Doubao Work, Claude Desktop, Cursor) the same stages run with
+the connector's tools, and the same plan runner does the live work:
+
+| CLI | MCP tool |
+|---|---|
+| `bpctl cf get …` to read the zone | `cloudflare_call` (GET) |
+| writing `inventory.json`, `raw/…`, `plan/…` | `migration_save {zone, path, content}` — one call per file |
+| reading them back | `migration_read {zone, path}` (no `path`: list the folder) |
+| `bpctl migrate apply migration/<zone>` | `migration_preview {zone}` |
+| `… --live`, after the user's yes | `migration_apply {zone, confirm_token}` — starts in the background |
+| `bpctl migrate status` | `migration_status {zone}`, about once a minute until `running` is false |
+| `bpctl migrate report` | `migration_report {zone}`, then show its `markdown_text` |
+
+Read this skill's references with `hellobp_reference`: `references/<name>.md`
+is topic `migrate-<name>` (so `plan-format.md` is `migrate-plan-format`).
+Paths are relative to the zone's folder (`plan/steps.json`, `plan/payloads/…`);
+`body_file` in a step stays relative to `plan/`. The one approval is the same:
+show what `migration_preview` says the plan creates and the report's
+not-migrated items, get one explicit yes for the whole plan, then apply. Never
+send plan steps one by one with `byteplus_call`. If the preview says writes
+aren't enabled, stop after the report: only the person who configured the
+connector can allow writes.
 
 ## Scope: configuration, not DNS
 

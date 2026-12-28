@@ -287,7 +287,9 @@ path. Collected into `OriginRewrite: {"Switch": true, "OriginRewriteRule": [{"Or
 |---|---|
 | only `origin.port`, scope **hosts** or zone-wide | **auto** — the group's `HttpsPort` (when `OriginProtocol` is `https`) or `HttpPort`, as a string |
 | `origin.port` with a path, file-type, query, header or country condition | **auto** — the host's policy `ConditionalOrigin` (below), not the Rules Engine |
-| `host_header`, `origin.host`, `sni`, DNS resolve override | **manual** — Rules Engine or a separate policy with `OriginHost` |
+| DNS resolve override (`origin.host`, `resolve_override`) with a path, file-type, query, header or country condition | **approximate** — the host's policy `ConditionalOrigin`: the host's own origin line with `Address` set to the override's hostname and `InstanceType: "domain"`; keep `OriginHost` as it was (Cloudflare keeps the Host header). Approximate until a domain origin line inside `ConditionalOrigin` has been checked live |
+| DNS resolve override for a whole host | **auto** — that host's own policy, with the override as its origin |
+| `host_header`, `sni` | **manual** — a separate policy with `OriginHost`, or the Rules Engine |
 
 `ConditionalOrigin` (checked live 2026-12-24): an origin line used when its
 condition matches; everything else uses `Origin`.
@@ -614,6 +616,13 @@ harm:
   would let through traffic Cloudflare blocked, or remove a check, the item is
   **Manual**, not Approximate. Allow and skip rules are never approximated
   with a BytePlus allow list (section 4).
+- **A host whose access control BytePlus can't enforce is not created at
+  all** — for example mTLS with client certificates from Cloudflare's managed
+  CA, or Cloudflare Access in front of it. A BytePlus CDN domain answers on its
+  CNAME as soon as it is added, before any cutover, so creating it would open
+  the host to everyone. Leave the host, and every rule scoped only to it, out
+  of the plan; report the host `not_migrated` (`needs_person`) with what
+  BytePlus can't check, and list its rules under it.
 - **Never drop the condition.** If the Rules Engine can't express part of it,
   the item is **Manual**.
 - **Check WAF allow rules against block rules.** On BytePlus a WAF Allow match

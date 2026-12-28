@@ -226,6 +226,14 @@ def test_empty_plan_previews_and_reports(tmp_path):
     assert out["ok"] and out["counts"].get("previewed", 0) == 0
 
 
+def test_report_names_items_without_cloudflare_refs(tmp_path):
+    write_plan(tmp_path, [], report_items=[
+        {"feature": "traced", "status": "migrated", "cloudflare_refs": ["min_tls_version"]},
+        {"feature": "untraced", "status": "not_migrated", "reason": "needs_person"}])
+    out = report.render(tmp_path)
+    assert out["untraced_items"] == ["untraced"] and "cloudflare_refs" in out["warning"]
+
+
 def test_report_counts_already_there_on_its_own(tmp_path):
     write_plan(tmp_path, [])
     (tmp_path / "plan" / "report.json").write_text(json.dumps({

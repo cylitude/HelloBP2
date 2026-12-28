@@ -985,6 +985,7 @@ def cmd_mcp(args) -> int:
         allow_destructive=args.allow_destructive,
         timeout=args.timeout,
         cf_profile=args.cf_profile,
+        work_dir=args.work_dir,
     )
 
 
@@ -1111,6 +1112,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cf-profile",
                    help="pin one saved Cloudflare token. Unset: the agent may choose among saved profiles")
     p.add_argument("--timeout", type=int, default=30, help="request timeout in seconds")
+    p.add_argument("--work-dir", help="where migration folders live (default ~/hellobp-work; "
+                                      "each zone in migration/<zone>)")
     p.set_defaults(func=cmd_mcp)
 
     p = sub.add_parser("setup", parents=[common],

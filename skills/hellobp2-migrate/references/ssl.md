@@ -93,6 +93,13 @@ To unblock it, the user adds `0 issue "letsencrypt.org"` (and `0 issuewild
 get their yes, then publish it the same way as the validation record in
 section 5.
 
+**In a migration plan, a host that can't get a certificate can't use its
+encryption policy either:** BytePlus binds the policy only together with a
+certificate. So don't report the host's TLS settings (minimum version, TLS 1.3,
+Always Use HTTPS, HSTS) as migrated just because the policy was built — report
+them `not_migrated` (`needs_person`) with the certificate as the reason, and
+what unblocks it (an uploaded certificate, or the CAA record above).
+
 ## 3. Request
 
 `plan` is `<brand>_<standard|wildcard>_<dv|ov|ev>`. For a free certificate the

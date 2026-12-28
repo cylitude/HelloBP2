@@ -238,7 +238,9 @@ def test_protocol_plumbing(env):
     assert bad["error"]["code"] == -32602
     tools = server.handle({"jsonrpc": "2.0", "id": 6, "method": "tools/list"})["result"]["tools"]
     assert {t["name"] for t in tools} == {"hellobp_status", "byteplus_catalog", "byteplus_call",
-                                          "cloudflare_call", "cloudflare_profiles", "hellobp_reference"}
+                                          "cloudflare_call", "cloudflare_profiles", "hellobp_reference",
+                                          "migration_save", "migration_read", "migration_preview",
+                                          "migration_apply", "migration_status", "migration_report"}
     # No tool lets the agent pick the account or arm writes.
     for tool in tools:
         props = set(tool["inputSchema"]["properties"])
@@ -389,6 +391,32 @@ def test_status_never_reveals_a_credential(env):
     assert payload["byteplus"]["configured"] and payload["cloudflare"]["configured"]
 
 
+def test_long_references_come_in_parts_that_add_up(env):
+    server = _server(env)
+    path = mcp.reference_topics()["migrate-mapping"]
+    whole, n, pieces = path.read_text(encoding="utf-8"), 1, []
+    while True:
+        out, raw = _call(server, "hellobp_reference", topic="migrate-mapping", part=n)
+        assert out["ok"] and len(out["text"]) <= mcp.REFERENCE_PART_CHARS
+        assert len(raw["content"][0]["text"]) < 30000  # well under what clients cut
+        pieces.append(out["text"])
+        if "next_part" not in out:
+            break
+        n = out["next_part"]
+    assert n > 1 and "".join(pieces) == whole
+    short, _ = _call(server, "hellobp_reference", topic="migrate-cutover")
+    assert short["parts"] == 1 and "next_part" not in short
+    bad, _ = _call(server, "hellobp_reference", topic="migrate-cutover", part=9)
+    assert not bad["ok"]
+
+
+def test_reference_serves_every_playbook_file(env):
+    topics = mcp.reference_topics()
+    playbooks = Path(mcp.__file__).resolve().parents[3] / "hellobp2-migrate" / "references"
+    for path in playbooks.glob("*.md"):
+        assert topics.get(f"migrate-{path.stem}") == path
+
+
 def test_catalog_and_reference_tools(env):
     server = _server(env)
     services, _ = _call(server, "byteplus_catalog")
@@ -435,3 +463,165 @@ def test_output_never_shows_a_private_key():
     assert out["Result"]["content"][0]["ssl"]["certificate"]["csr"] == "keep-me"
     assert out["Result"]["content"][0]["ssl"]["certificate"]["encrypt_key"] == ""
     assert resp["Result"]["content"][0]["ssl"]["certificate"]["private_key"] == pem  # input untouched
+
+
+# ── MCP migrations ───────────────────────────────────────────────────────────
+
+ZONE = "example.com"
+PLAN_STEPS = [
+    {"id": "001", "what": "create policy", "service": "cdn", "action": "CreateServiceTemplate",
+     "body": {"Title": "p1", "Message": "m"}},
+    {"id": "002", "what": "lock", "service": "cdn", "action": "LockTemplate",
+     "body": {"TemplateId": "tpl-fixed"}},  # the fake BytePlus returns no ids
+]
+
+
+def _mig_server(env, monkeypatch, *, real=False, **flags):
+    """A server whose migration folder is under tmp. Unless `real`, the bpctl
+    child processes run in-process, so the network fakes see every call."""
+    server = mcp.Server(config_path=str(env.account), work_dir=str(env.tmp / "work"), **flags)
+    if real:
+        return server
+    from contextlib import redirect_stdout
+    from bpctl.cli import main
+
+    def run_cli(argv):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            main(argv[2:])
+        return json.loads(out.getvalue())
+
+    def spawn_cli(argv, run_dir):
+        run_dir.mkdir(parents=True, exist_ok=True)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            main(argv[2:])
+        (run_dir / "apply-result.json").write_text(out.getvalue())
+        return 999999  # finished: the result file is what status goes by
+
+    monkeypatch.setattr(server, "_run_cli", run_cli)
+    monkeypatch.setattr(server, "_spawn_cli", spawn_cli)
+    return server
+
+
+def _save_plan(server, steps=PLAN_STEPS):
+    out, _ = _call(server, "migration_save", zone=ZONE, path="plan/steps.json",
+                   content={"format": "hellobp-plan/1", "zone": ZONE, "cloudflare": {"zone_id": "z1"},
+                            "steps": steps})
+    assert out["ok"], out
+    out, _ = _call(server, "migration_save", zone=ZONE, path="plan/report.json",
+                   content={"format": "hellobp-report/1", "zone": ZONE, "source": "Cloudflare",
+                            "target": "BytePlus", "hosts": [], "items": []})
+    assert out["ok"], out
+
+
+def _bp_actions(env):
+    actions = []
+    for signed in env.sent["bp"]:
+        url = signed.url if hasattr(signed, "url") else str(signed)
+        actions += [a for a in ("CreateServiceTemplate", "LockTemplate") if f"Action={a}" in url]
+    return actions
+
+
+def test_migration_save_keeps_to_its_folder_and_off_the_runner_files(env, monkeypatch):
+    server = _mig_server(env, monkeypatch)
+    for path in ("run/state.json", "preview/state.json", "report.html", "report.md"):
+        out, _ = _call(server, "migration_save", zone=ZONE, path=path, content={})
+        assert not out["ok"] and "can't be written" in out["error"]
+    for path in ("../escape.json", "/etc/x", "plan/../../x"):
+        reply = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                               "params": {"name": "migration_save",
+                                          "arguments": {"zone": ZONE, "path": path, "content": {}}}})
+        assert reply["error"]["code"] == -32602
+    reply = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                           "params": {"name": "migration_save",
+                                      "arguments": {"zone": "../x", "path": "a.json", "content": {}}}})
+    assert reply["error"]["code"] == -32602
+    out, _ = _call(server, "migration_save", zone=ZONE, path="raw/zone.json", content={"a": 1})
+    assert out["ok"] and (env.tmp / "work" / "migration" / ZONE / "raw" / "zone.json").exists()
+    listed, _ = _call(server, "migration_read", zone=ZONE)
+    assert listed["files"] == ["raw/zone.json"]
+    back, _ = _call(server, "migration_read", zone=ZONE, path="raw/zone.json")
+    assert back["json"] == {"a": 1}
+    assert env.sent["bp"] == [] and env.sent["cf"] == []
+
+
+def test_migration_preview_only_connector_never_offers_a_token(env, monkeypatch):
+    server = _mig_server(env, monkeypatch)
+    _save_plan(server)
+    out, _ = _call(server, "migration_preview", zone=ZONE)
+    assert out["ok"] and out["writes_enabled"] is False and "confirm_token" not in out
+    refused, _ = _call(server, "migration_apply", zone=ZONE, confirm_token="1.x.y")
+    assert refused["refused"] == "preview-only"
+    assert env.sent["bp"] == []
+
+
+def test_migration_runs_once_on_one_yes_and_only_the_previewed_plan(env, monkeypatch):
+    server = _mig_server(env, monkeypatch, allow_live=True)
+    _save_plan(server)
+    preview, _ = _call(server, "migration_preview", zone=ZONE)
+    assert preview["ok"] and preview["confirm_token"], preview
+    assert preview["plan"]["writes"] == 2
+    assert env.sent["bp"] == [], "a preview must send nothing"
+
+    started, _ = _call(server, "migration_apply", zone=ZONE, confirm_token=preview["confirm_token"])
+    assert started["ok"] and started["started"], started
+    assert _bp_actions(env) == ["CreateServiceTemplate", "LockTemplate"]
+
+    status, _ = _call(server, "migration_status", zone=ZONE)
+    assert status["running"] is False and status["counts"] == {"done": 2} and status["finished_ok"]
+    again, _ = _call(server, "migration_apply", zone=ZONE, confirm_token=preview["confirm_token"])
+    assert not again["ok"] and "already been used" in again["error"]
+
+    report, _ = _call(server, "migration_report", zone=ZONE)
+    assert report["ok"] and "markdown_text" in report
+
+
+def test_migration_token_dies_when_the_plan_changes(env, monkeypatch):
+    server = _mig_server(env, monkeypatch, allow_live=True)
+    _save_plan(server)
+    preview, _ = _call(server, "migration_preview", zone=ZONE)
+    _save_plan(server, PLAN_STEPS[:1])
+    out, _ = _call(server, "migration_apply", zone=ZONE, confirm_token=preview["confirm_token"])
+    assert not out["ok"] and "plan changed" in out["error"]
+    assert env.sent["bp"] == []
+
+
+def test_migration_destructive_plan_needs_the_owner_flag(env, monkeypatch):
+    server = _mig_server(env, monkeypatch, allow_live=True)
+    _save_plan(server, [{"id": "001", "what": "delete", "service": "cdn", "action": "DeleteCdnDomain",
+                         "body": {"Domain": "a.example.com"}}])
+    out, _ = _call(server, "migration_preview", zone=ZONE)
+    assert out["refused"] == "destructive"
+    out, _ = _call(server, "migration_apply", zone=ZONE, confirm_token="1.x.y")
+    assert out["refused"] == "destructive"
+    assert env.sent["bp"] == []
+
+
+def test_migration_read_only_beats_allow_live(env, monkeypatch):
+    env.set_account(read_only=True)
+    server = _mig_server(env, monkeypatch, allow_live=True)
+    _save_plan(server)
+    out, _ = _call(server, "migration_preview", zone=ZONE)
+    assert out["writes_enabled"] is False and "confirm_token" not in out
+    out, _ = _call(server, "migration_apply", zone=ZONE, confirm_token="1.x.y")
+    assert out["refused"] == "read-only"
+
+
+def test_migration_real_child_process_end_to_end(env, monkeypatch):
+    """The real path: preview and the detached live run are separate bpctl
+    processes. An empty plan sends nothing, so it is safe to run for real."""
+    server = _mig_server(env, monkeypatch, real=True, allow_live=True)
+    _save_plan(server, [])
+    monkeypatch.setenv("BPCTL_LIVE", "1")  # must not leak into the preview
+    preview, _ = _call(server, "migration_preview", zone=ZONE)
+    assert preview["ok"] and preview["confirm_token"], preview
+    assert preview.get("live") is False
+    started, _ = _call(server, "migration_apply", zone=ZONE, confirm_token=preview["confirm_token"])
+    assert started["ok"], started
+    for _ in range(100):
+        status, _ = _call(server, "migration_status", zone=ZONE)
+        if not status.get("running") and status.get("live_run", True) is not None:
+            break
+        time.sleep(0.2)
+    assert status["running"] is False and status.get("finished_ok") is True, status

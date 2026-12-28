@@ -17,7 +17,9 @@ allowed-tools: Bash(bpctl *) Bash(python3 /*scripts/bpctl.py *) Read Grep Glob W
 ## Two ways in — use whichever this environment has
 
 - **MCP tools** (`hellobp_status`, `byteplus_call`, `byteplus_catalog`,
-  `cloudflare_call`, `cloudflare_profiles`, `hellobp_reference`) — present in Doubao Work, Claude
+  `cloudflare_call`, `cloudflare_profiles`, `hellobp_reference`, and
+  `migration_save` / `_read` / `_preview` / `_apply` / `_status` / `_report`
+  for running a migration plan) — present in Doubao Work, Claude
   Desktop, Cursor and other MCP clients when the HelloBP connector is installed.
   **If you have these tools, use them, not the shell.** Start with
   `hellobp_status`: it says which account is in use and what the connector may

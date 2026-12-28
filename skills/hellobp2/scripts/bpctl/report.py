@@ -354,6 +354,12 @@ def to_html(m: dict, created: dict | None = None) -> str:
             f"<body><main>{''.join(parts)}</main><script>{JS}</script></body></html>\n")
 
 
+def untraced(report: dict) -> list:
+    """Items a customer can't trace back to Cloudflare: no cloudflare_refs."""
+    return [i.get("feature") or "(no feature)" for i in report.get("items") or []
+            if not i.get("cloudflare_refs")]
+
+
 def render(root: Path) -> dict:
     report, state = load(root)
     merged = merge(report, state)
@@ -362,6 +368,12 @@ def render(root: Path) -> dict:
     html_path, md_path = root / "report.html", root / "report.md"
     html_path.write_text(to_html(merged, created), encoding="utf-8")
     md_path.write_text(to_markdown(merged), encoding="utf-8")
-    return {"ok": True, "html": str(html_path), "markdown": str(md_path), "live": merged["live"],
-            "counts": merged["counts"], "hosts": len(merged.get("hosts") or []),
-            "failed_steps": len(merged["problems"])}
+    result = {"ok": True, "html": str(html_path), "markdown": str(md_path), "live": merged["live"],
+              "counts": merged["counts"], "hosts": len(merged.get("hosts") or []),
+              "failed_steps": len(merged["problems"])}
+    missing = untraced(report)
+    if missing:
+        result["untraced_items"] = missing
+        result["warning"] = (f"{len(missing)} report item(s) have no cloudflare_refs, so the customer "
+                             "can't trace them to a Cloudflare rule or setting; fill them in plan/report.json")
+    return result

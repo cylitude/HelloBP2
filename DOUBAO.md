@@ -18,7 +18,10 @@ connector gives it signed access to BytePlus and Cloudflare, under rules that
 - Python 3.9+ on the machine running Doubao Work. On macOS `/usr/bin/python3`
   is present once the Xcode command-line tools are installed. Nothing else to
   install: `bpctl` is stdlib-only.
-- One account file per customer account, as in `CREDENTIALS.md`:
+- One account per customer. The easy way is `bpctl setup <name>` in Terminal
+  (README step 2): it writes `~/.hellobp/<name>.json` and saves the Cloudflare
+  token in the Keychain as profile `<name>`. Or write the file by hand, as in
+  `CREDENTIALS.md`:
 
   ```json
   {"access_key": "...", "secret_key": "...", "region": "singapore",
@@ -49,6 +52,10 @@ Doubao Work → **插件·技能·伙伴** → **插件** → **+ 添加** → *
 | 运行命令 (command) | `/usr/bin/python3` (Windows: `python`) |
 | 参数 (arguments) | `<HELLOBP2>/skills/hellobp2/scripts/bpctl.py` · `mcp` · `--config` · `<HOME>/.hellobp/<account>.json` — plus the write flags from the table below |
 | 环境变量 (env) | none required. Optional: `HELLOBP_READ_ONLY` = `1` |
+
+Optional arguments: `--cf-profile <name>` (below) and `--work-dir <folder>`,
+where migration folders go — default `<HOME>/hellobp-work`, one
+`migration/<zone>/` per zone.
 
 ### Several Cloudflare tokens
 
@@ -84,6 +91,13 @@ How a write works with `--allow-live`:
 3. Only a second call with the token executes — once. A changed payload needs a
    new preview. Tokens survive a connector restart (some clients restart it
    between messages) but still work only once.
+
+A **migration** is different: its plan is hundreds of writes, so it is
+confirmed once, as a whole. `migration_preview` dry-runs the saved plan and
+returns one token bound to that exact plan; after your yes, `migration_apply`
+runs it as a background process on this computer, with the same readbacks,
+waits and resume as `bpctl migrate apply --live`. Changing the plan after the
+preview voids the token. A plan with deletes needs `--allow-destructive`.
 
 Every executed write is appended to `~/.hellobp/audit.jsonl` (secrets
 redacted). For a migration window, enable `--allow-live` (and
@@ -124,13 +138,36 @@ In a **new** task (新工作任务):
 | "What CDN domains do I have on BytePlus?" | calls `byteplus_call` `ListCdnDomains` with `all_pages`; lists real domains |
 | "Add CDN domain test.example.com with origin 1.2.3.4." | shows a **preview**, asks you to confirm — and, on preview-only, says it cannot make the change |
 | "What does Cloudflare rate limiting map to on BytePlus?" | WAF `CreateCCRule` |
+| "Assess example.com for a migration to BytePlus." | reads Cloudflare with `cloudflare_call`, saves files with `migration_save`, calls `migration_preview` and shows a report — creates nothing |
 
 If the agent ever reports a change as done from a preview, or uses a
 `confirm_token` without asking you, stop and report it — that is a skill bug.
 
 ---
 
-## 5. The same server elsewhere
+## 5. Run a migration
+
+With the connector on `--allow-live` and both skills added, in a new task:
+
+1. **Assess** (creates nothing): *"Use HelloBP to assess `<zone>` for a
+   migration to BytePlus."* The agent reads the zone, writes the plan into
+   `<work-dir>/migration/<zone>/`, previews it and shows the report: what will
+   be migrated, what is approximate, and what can't be migrated and why.
+2. **Approve once:** *"Migrate `<zone>` to BytePlus."* The agent shows what
+   the preview says the plan creates and asks for one explicit yes.
+3. **Watch:** it starts the run and checks `migration_status` until it has
+   finished. Certificate validation can take about 20 minutes; a TXT record is
+   added in Cloudflare DNS for each certificate.
+4. **Report:** `report.html` and `report.md` in the zone's folder, and the
+   Markdown in the chat.
+
+If a step fails, the agent fixes the plan, previews again and asks again; the
+run resumes from where it stopped. Afterwards, set the connector back to
+preview-only.
+
+---
+
+## 6. The same server elsewhere
 
 `bpctl mcp` is plain MCP over STDIO, so the same arguments work in any MCP
 client:
