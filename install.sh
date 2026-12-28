@@ -106,27 +106,65 @@ PY
 #
 # Each agent maps to a destination that its own convention already reads.
 # "skill" targets get a directory symlink; "doc" targets get a marked block
-# appended to a markdown file we do not otherwise own.
+# appended to a markdown file we do not otherwise own; "none" means the agent
+# has no user-level instructions file (its user rules live in its settings), so
+# the user is pointed at --scope project instead.
+#
+# Checked against each agent's docs (2026-12): Codex reads ~/.codex/AGENTS.md and
+# a project's AGENTS.md; Gemini CLI ~/.gemini/GEMINI.md and a project's
+# GEMINI.md; Cline ~/Documents/Cline/Rules/ and a project's .clinerules/;
+# Copilot, Windsurf and Cline read a project's AGENTS.md too.
 
 target_for() {
     _agent="$1"; _kind=""; _path=""
-    if [ "$SCOPE" = user ]; then _base="$HOME"; else _base="$PWD"; fi
-
-    case "$_agent" in
-        claude)
-            _kind=plugin
-            if [ "$SCOPE" = user ]; then _path="$HOME/.claude/skills"
-            else _path="$PWD/.claude/skills"; fi ;;
-        agents)   _kind=doc;  _path="$_base/AGENTS.md" ;;
-        gemini)   _kind=doc;  _path="$_base/GEMINI.md" ;;
-        cursor)   _kind=doc;  _path="$_base/.cursor/rules/hellobp2.md" ;;
-        windsurf) _kind=doc;  _path="$_base/.windsurf/rules/hellobp2.md" ;;
-        copilot)  _kind=doc;  _path="$_base/.github/copilot-instructions.md" ;;
-        cline)    _kind=doc;  _path="$_base/.clinerules/hellobp2.md" ;;
-        codex)    _kind=doc;  _path="$_base/.codex/AGENTS.md" ;;
-        *) return 1 ;;
-    esac
+    if [ "$SCOPE" = user ]; then
+        case "$_agent" in
+            claude)   _kind=plugin; _path="$HOME/.claude/skills" ;;
+            agents)   _kind=doc;  _path="$HOME/AGENTS.md" ;;
+            codex)    _kind=doc;  _path="$HOME/.codex/AGENTS.md" ;;
+            gemini)   _kind=doc;  _path="$HOME/.gemini/GEMINI.md" ;;
+            cline)    _kind=doc;  _path="$HOME/Documents/Cline/Rules/hellobp2.md" ;;
+            cursor|windsurf|copilot)
+                      _kind=none; _path="(no user-level file — run with --scope project in the working folder)" ;;
+            *) return 1 ;;
+        esac
+    else
+        case "$_agent" in
+            claude)   _kind=plugin; _path="$PWD/.claude/skills" ;;
+            agents|codex) _kind=doc; _path="$PWD/AGENTS.md" ;;
+            gemini)   _kind=doc;  _path="$PWD/GEMINI.md" ;;
+            cursor)   _kind=doc;  _path="$PWD/.cursor/rules/hellobp2.md" ;;
+            windsurf) _kind=doc;  _path="$PWD/.windsurf/rules/hellobp2.md" ;;
+            copilot)  _kind=doc;  _path="$PWD/.github/copilot-instructions.md" ;;
+            cline)    _kind=doc;  _path="$PWD/.clinerules/hellobp2.md" ;;
+            *) return 1 ;;
+        esac
+    fi
     printf '%s\t%s\n' "$_kind" "$_path"
+}
+
+# Files older versions of this installer wrote where no agent reads them.
+legacy_paths() {
+    printf '%s\n' "$HOME/.cursor/rules/hellobp2.md" "$HOME/.windsurf/rules/hellobp2.md" \
+        "$HOME/.github/copilot-instructions.md" "$HOME/.clinerules/hellobp2.md" \
+        "$HOME/GEMINI.md" "$PWD/.codex/AGENTS.md"
+}
+
+# Remove HelloBP's marked block from a file, and the file if nothing else is left.
+strip_block() {
+    _f="$1"
+    [ -f "$_f" ] || return 0
+    [ "$_f" = "$AGENTS_SRC" ] && return 0
+    grep -qF "$MARK_BEGIN" "$_f" 2>/dev/null || return 0
+    if [ "$DRY_RUN" = 1 ]; then
+        printf '  %swould:%s strip HelloBP block from %s\n' "$DIM" "$RST" "$_f"
+        return 0
+    fi
+    _tmp="$_f.hellobp.tmp"
+    sed "/$MARK_BEGIN/,/$MARK_END/d" "$_f" > "$_tmp" && mv "$_tmp" "$_f"
+    # Remove the file entirely if the block (and blank lines) was all it held.
+    grep -q '[^[:space:]]' "$_f" 2>/dev/null || rm -f "$_f"
+    ok "removed old HelloBP block from $_f"
 }
 
 # An agent is "present" if its config root already exists — evidence the user
@@ -138,7 +176,11 @@ detected() {
     [ -d "$_base/.cursor" ]     && _found="$_found cursor"
     [ -d "$_base/.windsurf" ]   && _found="$_found windsurf"
     [ -d "$_base/.github" ]     && _found="$_found copilot"
-    [ -d "$_base/.clinerules" ] && _found="$_found cline"
+    if [ "$SCOPE" = user ]; then
+        [ -d "$HOME/Documents/Cline" ] && _found="$_found cline"
+    else
+        [ -d "$_base/.clinerules" ] && _found="$_found cline"
+    fi
     [ -d "$_base/.codex" ] || [ -d "$HOME/.codex" ] && _found="$_found codex"
     [ -f "$_base/GEMINI.md" ] || [ -d "$HOME/.gemini" ] && _found="$_found gemini"
     printf '%s agents\n' "$_found"
@@ -295,20 +337,10 @@ do_uninstall() {
 
     for _agent in agents gemini cursor windsurf copilot cline codex; do
         _t="$(target_for "$_agent")" || continue
-        _path="$(printf '%s' "$_t" | cut -f2)"
-        [ -f "$_path" ] || continue
-        [ "$_path" = "$AGENTS_SRC" ] && continue
-        grep -qF "$MARK_BEGIN" "$_path" 2>/dev/null || continue
-        if [ "$DRY_RUN" = 1 ]; then
-            printf '  %swould:%s strip HelloBP block from %s\n' "$DIM" "$RST" "$_path"
-            continue
-        fi
-        _tmp="$_path.hellobp.tmp"
-        sed "/$MARK_BEGIN/,/$MARK_END/d" "$_path" > "$_tmp" && mv "$_tmp" "$_path"
-        # Remove the file entirely if the block was all it held.
-        [ -s "$_path" ] || rm -f "$_path"
-        ok "$_path"
+        [ "$(printf '%s' "$_t" | cut -f1)" = doc ] || continue
+        strip_block "$(printf '%s' "$_t" | cut -f2)"
     done
+    legacy_paths | while IFS= read -r _p; do strip_block "$_p"; done
 
     say ""
     say "Done. The checkout at $REPO was not touched."
@@ -350,8 +382,12 @@ for _agent in $(resolve_agents); do
         plugin) install_plugin "$_path" ;;
         skill)  install_skill  "$_path" ;;
         doc)    install_doc    "$_path" ;;
+        none)   skip "$_agent: $_path" ;;
     esac
 done
+if [ "$SCOPE" = user ]; then
+    legacy_paths | while IFS= read -r _p; do strip_block "$_p"; done
+fi
 [ "$_any" = 0 ] && warn "no agents selected — try --agent all"
 
 say ""

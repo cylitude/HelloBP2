@@ -210,8 +210,28 @@ Every WAF step has `"region": "byteplus-global"` and `"pace_s": 2`.
  "service": "waf", "action": "CreateCCRule", "body_file": "payloads/215-cc-www-login.json",
  "readback": {"service": "waf", "action": "ListCCRule", "region": "byteplus-global",
               "body": {"Host": "www.example.com", "Page": 1, "PageSize": 100},
-              "select": {"path": "Data.*.RuleGroup.*.Rules", "match": {"Id": "{{215.Result.Id}}"}}}}
+              "select": {"path": "Data.*.RuleGroup.*.Rules", "match": {"Id": "{{215.Result.Id}}"}}}},
+{"id": "230", "stage": "waf", "what": "Managed rules on www: normal, block", "hosts": ["www.example.com"],
+ "region": "byteplus-global", "pace_s": 2,
+ "service": "waf", "action": "UpdateVulnerabilityConfig",
+ "body": {"Host": "www.example.com", "RuleMode": "normal", "Action": "block",
+          "AdvanceConfig": {"AutoTraversal": {"Enable": false}, "FreqScan": {"Enable": false}}},
+ "readback": {"service": "waf", "action": "GetVulnerabilityConfig", "region": "byteplus-global",
+              "body": {"Host": "www.example.com"}, "expect": {"RuleMode": "normal", "Action": "block"}}},
+{"id": "231", "stage": "waf", "what": "Switch on www's WAF modules", "hosts": ["www.example.com"],
+ "region": "byteplus-global", "pace_s": 2,
+ "service": "waf", "action": "UpdateWafServiceControl",
+ "body": {"Host": "www.example.com", "WafEnable": 1, "CustomBotEnable": 1},
+ "readback": {"service": "waf", "action": "ListDomain", "region": "byteplus-global",
+              "body": {"Domain": "www.example.com", "Page": 1, "PageSize": 5, "Region": "byteplus-global"},
+              "select": {"path": "Data", "match": {"Domain": "www.example.com"}},
+              "expect": {"WafEnable": 1, "CustomBotEnable": 1}}}
 ```
+
+Put each host's `UpdateWafServiceControl` **after** its WAF rules: it turns on
+exactly the modules that host has rules in (waf.md, "Switch on the modules").
+`CustomBotEnable` starts off, so without this step the host's bot and challenge
+rules are stored but don't run.
 
 `expect` for an IP group is its name and the number of entries you sent:
 `ListAllIpGroups` returns a count, not the list. **Every bot rule gets the

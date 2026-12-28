@@ -575,7 +575,9 @@ zone-wide cache level and edge TTL · Always Online (`OfflineCache`) · cache-ke
 query-string sorting and include/exclude · origin timeout, WebSocket and
 server-sent events · strict SSL (`OriginCertCheck`, when the account has it) ·
 IP, User-Agent, Referer and country **block** rules · User-Agent blocking rules ·
-WAF IP lists, country and ASN blocks, rate limits and custom rules (stage 6)
+WAF IP lists, country and ASN blocks, rate limits and custom rules (stage 6) ·
+managed WAF rules switched off or in log mode, JA3 conditions and JA3 rate-limit
+keys (waf.md)
 
 **Already on BytePlus** — records and hostnames from section 1 that need
 nothing. List them so the user sees they were considered.
@@ -599,6 +601,10 @@ line. Mark them 🟡.
 | `browser_cache_ttl` | `BrowserCache` `origin_first` — section 4, zone-wide cache settings |
 | hotlink protection | `RefererAccessRule` allow-list — every file, not only images |
 | rate limiting (`http_ratelimit`) | WAF CC rule (`CreateCCRule`) — note what doesn't carry: response-code counting, verified-bot exclusions, challenge actions |
+| Advanced Rate Limiting: several counting keys, counting expressions, periods over 30 minutes | `CreateCCRule` with up to 10 `Field` keys (IP, header, cookie, query argument, JA3) — keys BytePlus can't count by (ASN, country, host, JA4, body) are left out, which is stricter; a rule left with no per-client key is not migrated (waf.md) |
+| managed WAF rulesets (Free Managed, Cloudflare Managed, OWASP Core) | vulnerability protection preset `loose` / `normal` / `strict`, with `block` or `observe` (waf.md). Per-rule overrides are listed, not copied: BytePlus rule ids differ |
+| managed-rule exceptions (`skip` of managed rules) | WAF allow with `PermitFeature: ["vuln_signature"]` — a skip of specific rules becomes a skip of all of them for those requests: **looser**, name it in the approval |
+| Bot Management score, verified bots (`cf.bot_management.score`, `cf.client.bot`) | BytePlus managed bot classification (`SystemBotEnable`) — its own signatures, not a score |
 | custom rules on other fields that the WAF can express | WAF custom rule — the field table in section 4 |
 
 **Rules for approximating** — each exists to stop an approximation from doing
@@ -636,7 +642,9 @@ harm:
 | managed transforms (`managed_headers`) | `add_security_headers` → set `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: same-origin`, `X-XSS-Protection: 1; mode=block` and delete `X-Powered-By` in every host's `ResponseHeader` (**approximate**: BytePlus sets them always, Cloudflare only when the origin hasn't; a host's own header rule wins). Visitor location headers and `remove_visitor_ip_headers`: **not possible** without Edge Functions / at all |
 | Bot Fight Mode, Super Bot Fight Mode, AI-crawler blocking, `security_level`, `browser_check` | WAF bot protection — no 1:1 |
 | WAF on the CDN domain | `CreateVolcWafServicesByBytePlusCDN {Domains: [...]}` puts existing CDN domains behind BytePlus WAF. Every WAF rule above needs this first; it is a write with billing impact — confirm with the user |
-| managed WAF rulesets | degrades to BytePlus vulnerability protection + system bots; per-rule overrides and exceptions don't carry |
+| uploaded certificates (`custom_certificates`) | the customer's own PEM chain and key, uploaded as in ssl.md "Bringing an existing certificate" — Cloudflare never returns the key. Until then the host gets a free certificate; say which hosts and the issuer they had |
+| mTLS (client certificates, `cf.tls_client_auth` conditions) | only when the customer has their **own** CA: the encryption policy's `HTTPS.CertCheck` with that CA (in the official SDK, not yet checked live). Client certificates issued by Cloudflare's managed CA can't be verified anywhere else — the clients need new certificates |
+| API Shield (schema validation, endpoint management, JWT validation) | BytePlus WAF API protection, set up in the console — not covered by this skill |
 | load balancers | **BytePlus GTM** (`gtm` service): pools → `CreatePool`, steering → `CreateRule` / `UpdatePolicy`, monitors → `UpdateProbe`. GTM is a separate product: a 403 `AccessDenied` on `ListGtms` means the key has no GTM grant or GTM is not activated — say so and stop. Without GTM, only CDN origin weights carry |
 | Workers routes | Edge Functions — see the end of this file: the account's `OverseaFunction` / `SparrowGlobal` flag decides whether they can run at all. Deployment is API-driven; porting the code is manual — the runtime APIs differ |
 | custom error rules | Custom Error Pages — Cloudflare doesn't export the HTML |
@@ -646,7 +654,11 @@ harm:
 **Unsupported** — Cloudflare-only; report it, never drop it:
 Waiting Rooms · Spectrum · Zaraz · Page Shield · Cache Reserve · Network Error
 Logging · Access / Zero Trust apps · Custom Hostnames (SSL for SaaS) · DDoS L7
-overrides · Snippets · custom log fields · DNS record types with no BytePlus
+overrides · Snippets · custom log fields · cipher suite choice (`ciphers`,
+Advanced Certificate Manager — BytePlus sets TLS versions only) · Regional
+Services / Data Localization · `cf.bot_management.ja4`, JS detection and
+detection ids, `cf.threat_score` · complexity-based rate limits · Exposed
+Credentials Check · DNS record types with no BytePlus
 equivalent · leaked-credential checks and rules · security.txt · managed
 robots.txt · Tiered Cache · cache deception armor · Zstandard · these zone
 settings when on: `0rtt`, `early_hints`, `automatic_https_rewrites`,

@@ -509,6 +509,45 @@ of that name). A field whose flag is `true` can still be refused — test on an
 unattached template. Flags change when BytePlus support enables a feature, so
 read them again rather than reusing an old answer.
 
+## WAF modules, vulnerability protection, bot statistics (checked live 2026-12-27)
+
+On a throwaway host put behind WAF with `CreateVolcWafServicesByBytePlusCDN`:
+
+- **Module switches after onboarding** (`ListDomain` fields ending `Enable`):
+  `WafEnable` 1, `CcEnable` 1, `WhiteEnable` 1, `BlackIpEnable` 1,
+  `WafWhiteReqEnable` 1, `WhiteFieldEnable` 1 — but `CustomBotEnable` 0,
+  `BotRepeatEnable` 0, `BotFrequencyEnable` 0, `SystemBotEnable` 0,
+  `BlackLctEnable` 0. Creating a rule does **not** switch its module on.
+  `UpdateWafServiceControl {Host, <switch>: 0|1}` sets them; read back with
+  `ListDomain`.
+- **Vulnerability protection** defaults to `RuleMode: "normal"`,
+  `Action: "block"`. `UpdateVulnerabilityConfig` needs `AdvanceConfig` with both
+  `AutoTraversal` and `FreqScan` objects; `GetVulnerabilityConfig` reads
+  `RuleMode` and `Action` back as sent. `FreqScan.Rule.HitRuleCount` reads back
+  `null`.
+- **`RuleMode: "custom"` starts with every rule off.**
+  `UpdateCustomSystemVulRule {Host, SystemRuleSwitch: [{RuleID, CustomSystemRuleSwitch: 1}]}`
+  turns rules on one at a time.
+- **`ListVulnerabilityRule` needs `Host`** (without it `RuleDetail` is empty for
+  every mode) and **ignores `PageSize`**: it returns all ~2,000 rules at once.
+- **`CreateVulWhiteField`** returns `Result.Id`; `DeleteVulWhiteField` takes
+  `{"ID": …}`. `ListVulWhiteField {Host, Page, PageSize}` lists them.
+- **`ListBotAnalyseProtectRule` needs `Region: "byteplus-global"` and
+  `BotSpace`** (`"BotRepeat"` or `"BotFrequency"`) in the body — neither is in
+  the docs, and the errors name them one at a time. `DeleteBotAnalyseProtectRule`
+  takes `{"Id": …}`.
+- **JA3** works as a condition (`HttpObj: "request.ja3-hash"`, `ObjType: 23`)
+  in custom bot rules, bot statistics rules and CC rules, and as a counting key
+  (`JA3HASH`) in CC and bot statistics rules. `byteplus-global` only.
+- **`CreateCCRule` `Field`** takes several keys, comma-separated
+  (`CLIENTIP,HEADER:X-Api-Key,ARGS:token,JA3HASH`), with an `AccurateGroup`
+  condition (ASN, operator 28) beside it — read back exactly as sent.
+- **`CreateAclRule` `PermitFeature`** names what an allow skips:
+  `vuln_signature` (vulnerability protection), `scan_freqvuln`, `scan_direnum`,
+  `httpflood` (rate limits), `user_ua_bot` (custom bot rules), `bot_ua_system`,
+  `bot_repeat`, `bot_frequency`, `geo_black`, `blocklist`, `allowlist`, and the
+  `api_*` features. Empty skips everything.
+
 ## WAF rule order (documented)
 
 An **Allow** (allowlist) ACL match ends all WAF checks for that request: block

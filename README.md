@@ -188,47 +188,144 @@ flowchart LR
   them once in `bpctl setup`, and they stay on that machine (on macOS,
   Cloudflare tokens go in the Keychain). Each customer gets its own named account.
 
-## Quick start
+## Set up — any agent
 
-These are terminal commands, run in a shell rather than in the agent's chat.
+Four steps. Steps 1 and 2 are the same everywhere; step 3 depends on the agent.
+Every block below can be copied as is, if HelloBP is cloned to `~/HelloBP2`.
 
-**1. Install** (Python 3.9+, nothing else):
+> **Requirements:** Python 3.9+ and nothing else. Tested on macOS; Linux should
+> work the same way, and on Windows use WSL.
+
+### 1. Install `bpctl` — in a terminal
 
 ```bash
-git clone https://github.com/cylitude/HelloBP2.git
-cd HelloBP2
-./install.sh
+git clone https://github.com/cylitude/HelloBP2.git ~/HelloBP2
+~/HelloBP2/install.sh
 ```
 
-The installer puts `bpctl` on the PATH and sets up the agents it finds. Claude
-Code gets the `hellobp2` plugin (both skills, the slash commands and the
-approval hook); Codex, Cursor, Windsurf, Copilot, Cline and Gemini CLI get an
-instructions file; any other agent reads `AGENTS.md`.
+From the zip instead: `unzip HelloBP2-<version>.zip -d ~ && ~/HelloBP2/install.sh`.
 
-**2. Add the customer's keys.** This runs in the operator's own terminal,
-because it asks for the secrets directly:
+Check it worked (if the installer warned that `~/.local/bin` isn't on the PATH,
+run the line it printed first):
+
+```bash
+bpctl --version
+```
+
+To update later: `git -C ~/HelloBP2 pull` (from the zip: unzip the new one over it). Nothing needs reinstalling.
+
+### 2. Add an account — in a terminal
+
+One short name per customer. This asks for the BytePlus Access Key ID and Secret
+Access Key and a Cloudflare API token, typed hidden, so it has to run in the
+operator's own terminal, never in an agent's chat:
 
 ```bash
 bpctl setup acme
 ```
 
-It asks for the BytePlus Access Key ID and Secret Access Key (BytePlus console →
-account name → API Access Keys) and a Cloudflare API token, all typed hidden.
-The token should be a **user token** (My Profile → API Tokens) for the zones to
-migrate, with: Zone Read, Zone Settings Read, DNS Edit, Page Rules Read,
-Firewall Services Read, Zone WAF Read, SSL and Certificates Read, and Read on
-the rule types the zone uses (Cache, Config, Origin, Transform, Compression,
-Single Redirect Rules). DNS Edit is only used for certificate validation
-records. `/hellobp2:setup` names any permission that is missing.
+Then check the keys and the token's permissions for the zone to migrate:
 
-**3. Migrate.** In a new Claude Code session:
-
-```text
-/hellobp2:assess  example.com acme     # what would migrate — creates nothing
-/hellobp2:migrate example.com acme     # the whole migration, one approval
+```bash
+bpctl setup --check acme --zone example.com
 ```
 
-With other agents: *"Use HelloBP to migrate example.com to BytePlus with account acme."*
+- **BytePlus keys:** BytePlus console → account name → API Access Keys.
+- **Cloudflare token:** a **user token** (My Profile → API Tokens) for the
+  zones to migrate, with Zone Read, Zone Settings Read, DNS Edit, Page Rules
+  Read, Firewall Services Read, Zone WAF Read, SSL and Certificates Read, and
+  Read on the rule types the zone uses (Cache, Config, Origin, Transform,
+  Compression, Single Redirect Rules). DNS Edit is only used for certificate
+  validation records. The check names anything missing.
+
+### 3. Connect the agent
+
+| The agent is… | Use | What it gets |
+|---|---|---|
+| **Claude Code** | **A** — nothing more to do | the plugin: both skills, slash commands, an approval prompt on every live change |
+| **Codex, Cursor, GitHub Copilot, Windsurf, Cline, Gemini CLI**, or any agent that can run terminal commands | **B** | the instructions file, and `bpctl` from its terminal |
+| **Doubao Work, Claude Desktop**, or any other app that takes MCP servers | **C** | HelloBP's tools over MCP, under a write policy the operator sets |
+
+#### A — Claude Code
+
+The installer already added the plugin. Start a **new** Claude Code session
+(plugins load at start-up) and run the commands in step 4.
+
+#### B — agents with a terminal
+
+Most agents read an `AGENTS.md` in the folder they're opened in; Gemini CLI
+reads `GEMINI.md`. Make a working folder, add both, and open the agent there:
+
+```bash
+mkdir -p ~/hellobp-work && cd ~/hellobp-work && ~/HelloBP2/install.sh --scope project --agent agents,gemini
+```
+
+Migration files are written into this folder (`migration/<zone>/`). Codex can
+also have it in every folder, through its global instructions file
+(`~/.codex/AGENTS.md`):
+
+```bash
+~/HelloBP2/install.sh --agent codex
+```
+
+If an agent doesn't pick the file up, paste this as the first message:
+
+```text
+Read ~/HelloBP2/AGENTS.md and follow it for everything to do with BytePlus or Cloudflare. Use bpctl for every call; never write your own signing code.
+```
+
+#### C — MCP apps
+
+Add HelloBP as a **local (STDIO) MCP server**. Apps start it without the
+terminal's PATH or `~`, so every path must be absolute. This prints the exact
+config, with your paths filled in:
+
+```bash
+printf '{"mcpServers": {"hellobp2": {"command": "%s", "args": ["%s/HelloBP2/skills/hellobp2/scripts/bpctl.py", "mcp", "--config", "%s/.hellobp/acme.json"]}}}\n' "$(command -v python3)" "$HOME" "$HOME"
+```
+
+| App | Where it goes |
+|---|---|
+| Doubao Work | 插件 → 新建自定义连接器, transport STDIO — step by step in [DOUBAO.md](DOUBAO.md) |
+| Claude Desktop | Settings → Developer → Edit Config (`claude_desktop_config.json`), under `mcpServers` |
+| Gemini CLI | `~/.gemini/settings.json`, under `mcpServers` |
+| Codex | `~/.codex/config.toml`, as `[mcp_servers.hellobp2]` with `command = "…"` and `args = [ … ]` |
+| Anything else | its MCP settings, as a STDIO server with the same command and arguments |
+
+The connector is **preview-only** unless the operator adds `--allow-live` to its
+arguments: every change comes back as a preview, and a confirmed write still
+needs the operator's yes for that exact request. [DOUBAO.md](DOUBAO.md) has the
+full policy table.
+
+Apps that take skills (Doubao Work, Claude Desktop) also get the procedures:
+upload the two folders `~/HelloBP2/skills/hellobp2` and
+`~/HelloBP2/skills/hellobp2-migrate`.
+
+### 4. Run a migration
+
+The same three requests work in every agent. Claude Code also has them as
+slash commands.
+
+| Step | Any agent — paste this | Claude Code |
+|---|---|---|
+| Check the account | *Use HelloBP to check account acme is ready to migrate example.com.* | `/hellobp2:setup acme` |
+| Assess — creates nothing | *Use HelloBP to assess example.com for BytePlus account acme. Don't change anything.* | `/hellobp2:assess example.com acme` |
+| Migrate | *Use HelloBP to migrate example.com to BytePlus with account acme.* | `/hellobp2:migrate example.com acme` |
+
+Both end with `migration/example.com/report.html`: what migrated, what's
+approximate, what didn't and why.
+
+### How live changes are protected
+
+| Route | Before anything changes on BytePlus |
+|---|---|
+| A — Claude Code | Claude Code asks the operator for every `--live` command, through the plugin's hook |
+| B — terminal agents | `bpctl` only previews unless the agent adds `--live`; HelloBP's own prompt is Claude Code only, so keep the agent's "ask before running commands" setting on |
+| C — MCP | preview-only unless the operator allows writes; then each write needs a confirmation for that exact request |
+
+On any route, an account can be locked to reads only: add `"read_only": true`
+to `~/.hellobp/acme.json`, or set `HELLOBP_READ_ONLY=1`. Unlock it for the
+migration window.
 
 ## Commands
 

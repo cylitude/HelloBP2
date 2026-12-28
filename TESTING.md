@@ -723,3 +723,68 @@ for them while the WAF section maps them to bot rules. Fixed: both now point at
 - **`cloudflare_refs`** on every report item names the Cloudflare rules and settings it came
   from, shown under the feature in `report.html`.
 - 207 tests.
+
+## 22. Paid-plan WAF features, live probe (2026-12-27)
+
+A throwaway CDN domain (origin `192.0.2.1`, no DNS record, no traffic) on the
+test account was put behind WAF, and each new mapping was created, read back and
+then deleted. Teardown afterwards: all rules, the WAF service, the domain and its
+policy removed; the account holds only what it held before.
+
+| Check | Result |
+|---|---|
+| Vulnerability protection defaults after onboarding | `normal` / `block`, `WafEnable 1` |
+| `UpdateVulnerabilityConfig` strict / observe, with `AdvanceConfig` | read back as sent (`HitRuleCount` reads back `null`) |
+| `RuleMode: "custom"` + `UpdateCustomSystemVulRule` one rule | only that rule on — custom mode starts with every rule off |
+| `ListVulnerabilityRule` | needs `Host`; ignores `PageSize`, returns all ~2,000 rules |
+| `CreateVulWhiteField` (headers) | created, listed, deleted |
+| `CreateCCRule` `Field: "CLIENTIP,HEADER:X-Api-Key,ARGS:token,JA3HASH"` + ASN condition | read back exactly |
+| `CreateBotAnalyseProtectRule` keyed on JA3 | created; listing needs `Region` and `BotSpace` (undocumented) |
+| `CreateCustomBotConfig` with `request.ja3-hash` (ObjType 23) | read back exactly |
+| `UpdateWafServiceControl` `WafEnable 0` → `1`, `CustomBotEnable`, `BotRepeatEnable`, `BotFrequencyEnable` | each read back via `ListDomain` |
+
+**Bug found:** after onboarding, `CustomBotEnable`, `BotRepeatEnable`,
+`BotFrequencyEnable` and `SystemBotEnable` are `0`. Bot and challenge rules
+created there are stored and listed but don't run, and creating a rule doesn't
+switch its module on. Plans now end each host's WAF stage with an
+`UpdateWafServiceControl` step for exactly the modules it has rules in, with a
+`ListDomain` readback (plan-format.md).
+
+The edge itself couldn't confirm enforcement: the test machine's network
+answers every BytePlus edge address with its own gateway (`401`) — the deferred
+off-network test.
+
+Skill changes: waf.md (module switches, managed rules → vulnerability
+protection, Advanced Rate Limiting keys, JA3 and Bot Management), mapping.md
+coverage buckets (managed rules, managed-rule exceptions, uploaded certificates,
+mTLS, API Shield, cipher suites, Regional Services, JA4 and bot score),
+extract.md (uploaded certificates, mTLS, API Shield, Regional Services, account
+WAF rulesets), plan-format.md templates, core SKILL.md and gotchas.md.
+
+## 23. Fresh agent, synthetic Enterprise zone (2026-12-28)
+
+A generator wrote a fictional Enterprise zone (`northwind.example`, reserved
+`.example` name) in the exact layout the extract stage writes: 10 proxied hosts,
+managed rulesets with overrides and skips, Bot Management fields (score, JA3,
+JA4), regex and ASN rules, Advanced Rate Limiting, account-level rules, cache
+keys, origin overrides, page rules, an uploaded certificate, mTLS, API Shield,
+Regional Services, a load balancer, Logpush and the Cloudflare-only products. A
+fresh agent (subscription only, BytePlus read-only, no Cloudflare calls) ran
+`/hellobp2:assess` with only the skill. The first attempt stopped at the 5-hour
+usage limit and was restarted from scratch.
+
+- Plan: 121 steps, preview `ok`; nothing written (audit log unchanged).
+- Report: 29 migrated, 22 approximate, 34 not migrated, each with a reason.
+- Every host got `UpdateVulnerabilityConfig` (normal; strict for the OWASP-high
+  hosts) and an `UpdateWafServiceControl` step with a readback.
+- Graded against 77 expected results: **77/77**, after two corrections to the
+  expected results where the agent was right — the mTLS host (and its Zone
+  Lockdown) left out rather than migrated without the client-certificate check,
+  and a rate limit keyed only on ASN refused rather than turned into one counter
+  for every visitor.
+
+Skill fix from it: waf.md now says a dropped counting key is acceptable only
+while a per-client key remains; otherwise the rule is `not_migrated`.
+
+Not covered: a real paid zone's API responses (the data was written from
+Cloudflare's docs), volume, and enforcement at the edge.

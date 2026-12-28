@@ -99,19 +99,24 @@ start a new agent session afterwards. Re-running is idempotent.
 
 ### Where it installs
 
-| Agent | Target |
-|---|---|
-| Claude Code | plugin `hellobp2@hellobp-marketplace` — skills `hellobp2`, `hellobp2-migrate` and the approval hook |
-| Codex CLI | block in `~/.codex/AGENTS.md` |
-| Cursor | block in `~/.cursor/rules/hellobp2.md` |
-| Windsurf | block in `~/.windsurf/rules/hellobp2.md` |
-| GitHub Copilot | block in `.github/copilot-instructions.md` |
-| Cline | block in `~/.clinerules/hellobp2.md` |
-| Gemini CLI | block in `GEMINI.md` |
-| **Anything else** | `AGENTS.md` — always installed |
+| Agent | Default (your user account) | `--scope project` (run in the working folder) |
+|---|---|---|
+| Claude Code | plugin `hellobp2@hellobp-marketplace` — skills `hellobp2`, `hellobp2-migrate` and the approval hook | the same, for that folder only |
+| Codex CLI | block in `~/.codex/AGENTS.md` | block in `AGENTS.md` |
+| Gemini CLI | block in `~/.gemini/GEMINI.md` | block in `GEMINI.md` |
+| Cline | block in `~/Documents/Cline/Rules/hellobp2.md` | block in `.clinerules/hellobp2.md` |
+| Cursor | none — user rules live in Cursor's settings | block in `.cursor/rules/hellobp2.md`, plus `AGENTS.md` |
+| Windsurf | none | block in `.windsurf/rules/hellobp2.md`, plus `AGENTS.md` |
+| GitHub Copilot | none — user instructions live in its settings | block in `.github/copilot-instructions.md`, plus `AGENTS.md` |
+| **Anything else** | `~/AGENTS.md` — always installed | `AGENTS.md` — always installed |
+
+Cursor, Windsurf and Copilot have no user-level instructions file, so for them
+run the installer with `--scope project` in the folder you open the agent in.
+Older versions wrote files in places those agents never read (for example
+`~/.cursor/rules/hellobp2.md`); re-running the installer removes them.
 
 Adapters get a short block *pointing at* `AGENTS.md` rather than a copy of it,
-so the seven files cannot drift apart. `AGENTS.md` itself is self-contained:
+so they cannot drift apart. `AGENTS.md` itself is self-contained:
 signing, credentials, the safety model, every gotcha and the Cloudflare mapping.
 
 **If your agent is not listed, it is still supported** — most agents read

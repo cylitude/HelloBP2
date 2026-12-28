@@ -167,6 +167,92 @@ logging (log service, may cost extra); leave it `0` unless the user asks.
 `Result.DomainList` echoes the onboarded domains; WAF starts with vulnerability
 protection on (normal, block), and AutoCC, API protection and system bots off.
 
+### Switch on the modules your rules need (checked live 2026-12-27)
+
+Each WAF domain has a switch per protection module, and **two modules the
+migration writes rules into start switched off.** A rule created in a module
+that is off is stored and listed, but the module doesn't run. Read the switches
+with `ListDomain` (`{"Domain": "<host>", "Page": 1, "PageSize": 5, "Region":
+"byteplus-global"}`, fields ending in `Enable`); set them with one call per host:
+
+```bash
+bpctl call waf UpdateWafServiceControl --region byteplus-global --body '{
+  "Host": "www.example.com", "WafEnable": 1, "CustomBotEnable": 1}'
+```
+
+| Module | Default after onboarding | Holds | Switch |
+|---|---|---|---|
+| Vulnerability protection | **on** | managed rules (next section) | `WafEnable` |
+| Rate limiting | on | `CreateCCRule` | `CcEnable` |
+| IP allow / block lists | on | `CreateAclRule` | `WhiteEnable`, `BlackIpEnable` |
+| **Custom bot rules** | **off** | `CreateCustomBotConfig` — challenges, ASN and condition rules | `CustomBotEnable` |
+| **Bot statistics / frequency** | **off** | `CreateBotAnalyseProtectRule` (`StatisticalType` 2 / 1) | `BotRepeatEnable`, `BotFrequencyEnable` |
+| Managed bot classification | off | BytePlus's own bot signatures | `SystemBotEnable` |
+
+Plan one `UpdateWafServiceControl` step per host after its WAF rules, turning
+on exactly the modules that host has rules in, plus `WafEnable` from the
+managed-rules mapping below. Never switch on a module the host has no rules
+in: that changes behaviour Cloudflare didn't have.
+
+### Managed rules → vulnerability protection (checked live 2026-12-27)
+
+Cloudflare's managed rulesets are deployed in the `http_request_firewall_managed`
+phase as `execute` rules; `action_parameters.id` names the ruleset:
+
+| Ruleset | id | Plans |
+|---|---|---|
+| Cloudflare Free Managed Ruleset | `77454fe2d30c4220b5701f6fdfb893ba` | Free (on by default) |
+| Cloudflare Managed Ruleset | `efb7b8c949ac4650a09736fc376e9aee` | Pro and up |
+| Cloudflare OWASP Core Ruleset | `4814384a9e5d4991b9815dcfc25d2f1f` | Pro and up |
+| Exposed Credentials Check | `c2e184081120413c86c3ab7e14069605` | Pro and up (retired) |
+
+BytePlus has one managed module, **vulnerability protection** (about 2,250
+rules in four sets: common detection — SQLi, XSS, code execution, SSRF and the
+rest — logical vulnerabilities, scanners, web backdoors). It has three presets
+and an action, set per host:
+
+```bash
+bpctl call waf UpdateVulnerabilityConfig --region byteplus-global --body '{
+  "Host": "www.example.com", "RuleMode": "normal", "Action": "block",
+  "AdvanceConfig": {"AutoTraversal": {"Enable": false}, "FreqScan": {"Enable": false}}}'
+```
+
+`AdvanceConfig` with both objects is required. Read back with
+`GetVulnerabilityConfig {"Host": …}` — `RuleMode` and `Action` come back as sent.
+
+| Cloudflare (enabled `execute` rules for the host) | BytePlus | Bucket |
+|---|---|---|
+| none, or every one disabled | `UpdateWafServiceControl` `WafEnable: 0` — BytePlus would otherwise block by default | Migrated; say in the report that BytePlus can add this protection |
+| Free Managed Ruleset only | `RuleMode: "loose"` | Approximate |
+| Cloudflare Managed Ruleset | `RuleMode: "normal"` | Approximate |
+| OWASP Core Ruleset — anomaly score threshold (rule `6179ae15870a4bb7b2d480d4843b323c`, `score_threshold`) 60 / low sensitivity, paranoia level 1 | `loose` | Approximate |
+| OWASP — threshold 40 / medium, or no threshold override; paranoia 1–2 | `normal` | Approximate |
+| OWASP — threshold 25 / high, or paranoia level 3–4 enabled | `strict` | Approximate |
+| several rulesets | the strictest preset among them | Approximate |
+| `overrides.action: "log"` (whole ruleset in log mode) | `Action: "observe"` | Migrated |
+| `overrides.action: "block"`, or no override | `Action: "block"` | Migrated |
+| `overrides.action` a challenge | `Action: "block"` — vulnerability protection only blocks or observes; stricter | Approximate |
+| `overrides.rules` / `overrides.categories` disabling or changing individual rules | keep the preset; list each overridden rule in the report | Approximate — BytePlus rule ids are unrelated to Cloudflare's, and `RuleMode: "custom"` starts with **every** rule off (`UpdateCustomSystemVulRule` turns them on one by one), so never use custom mode to imitate an override |
+| `execute` rule with an `expression` narrower than the host (a path, a method) | the preset applies to the whole host | Approximate — broader |
+| Exposed Credentials Check, leaked-credential checks, payload logging | — | No equivalent |
+
+**Exceptions.** A Cloudflare `skip` rule that skips managed rules — in the
+managed phase with `action_parameters.ruleset: "current"`, or anywhere with
+`phases` naming `http_request_firewall_managed` — becomes a WAF `CreateAclRule`
+`AclType: "Allow"` with its conditions and `PermitFeature: ["vuln_signature"]`
+(add `"scan_freqvuln"` and `"scan_direnum"` when those scans are on). A skip of
+**specific** managed rules (`action_parameters.rules`) has no per-rule
+equivalent: the allow skips all vulnerability rules for those requests —
+Approximate, **looser**; say so.
+
+`CreateVulWhiteField` (`FieldArea`: `url`, `args`, `cookies`, `headers` or
+`bodydetail`, with `FieldList` the name) stops vulnerability rules inspecting
+one field. Cloudflare has no field exceptions, so a migration never needs it;
+use it only when a customer asks to stop a false positive on one field.
+
+`ListVulnerabilityRule` needs `Host`, and ignores `PageSize`: it returns every
+rule (about 2,000) in one answer. Don't page through it.
+
 For each action (`Block`, then `Allow`), split the CIDRs into groups of at most
 500 and create one IP group per chunk:
 
@@ -239,6 +325,44 @@ One rule per host × path; `Host` must already be in WAF. Checked live 2026-12-2
   → `HEADER:Name` / `COOKIE:Name`.
 - `Url` is one exact path or `/dir/*`; a Cloudflare `in {…}` set becomes one rule
   per path, per host.
+- **Advanced Rate Limiting (Business, Enterprise) — checked live 2026-12-27.**
+  `Field` takes up to 10 counting keys, comma-separated, and conditions go in
+  `AccurateGroup` (same `HttpObj` / `ObjType` / `Opretar` table as the bot
+  rules below). This rule was created and read back exactly as sent:
+
+  ```json
+  {"Host": "www.example.com", "Name": "cf-arl-api", "Url": "/api/*",
+   "Field": "CLIENTIP,HEADER:X-Api-Key,ARGS:token,JA3HASH",
+   "CountTime": 60, "SingleThreshold": 100, "PathThreshold": 100,
+   "CCType": 2, "EffectTime": 600, "Enable": 1, "RulePriority": 0, "CronEnable": 0,
+   "AccurateGroup": {"Logic": 1, "AccurateRules": [
+     {"HttpObj": "request.header.clientip", "ObjType": 12, "Opretar": 28, "Property": 0, "ValueString": "13335"}]}}
+  ```
+
+  | Cloudflare `characteristics` | `Field` |
+  |---|---|
+  | `ip.src` | `CLIENTIP` |
+  | `http.request.headers["x"]` | `HEADER:x` |
+  | `http.request.cookies["x"]` | `COOKIE:x` |
+  | `http.request.uri.args["x"]` | `ARGS:x` |
+  | `cf.bot_management.ja3_hash` | `JA3HASH` |
+  | `cf.colo.id` | leave out (see below) |
+  | `ip.src.asnum`, `ip.src.country`, `http.host`, `http.request.uri.path`, `cf.bot_management.ja4`, `cf.unique_visitor_id`, JSON body fields, `ip.src.subnet` | **no counting key** — see the rule below |
+
+  - **Leaving a key out is only safe while a per-client key remains**
+    (`CLIENTIP`, `HEADER:`, `COOKIE:`, `ARGS:` or `JA3HASH`): BytePlus then
+    counts those clients across the dropped values together — stricter,
+    Approximate, say so. **If no per-client key would remain** (the rule counts
+    only by ASN, country, host, path, JA4 or body fields), BytePlus would count
+    every visitor as one and block the whole host at the threshold. Don't
+    create it: report it `not_migrated` (`needs_person`), with the threshold it
+    would have hit, and suggest a per-IP limit instead.
+  - A separate **counting expression** (`counting_expression`) has no
+    equivalent: BytePlus counts the requests the rule matches. Approximate.
+  - **`period` above 1800 seconds** (Enterprise allows 3600): use
+    `CountTime: 1800` and halve `requests_per_period`. Approximate.
+  - **Complexity-based limits** (`score_per_period`, `score_response_header_name`)
+    and `requests_to_origin`: no equivalent — report Manual.
 - **Why Approximate:** BytePlus counts per client across all its nodes, where
   Cloudflare counts per data centre (`cf.colo.id`) — BytePlus is stricter; and a
   `not cf.client.bot` exemption has no equivalent, so verified bots are limited
@@ -303,6 +427,25 @@ host and action. Conditions are OR'ed (`Logic: 2`) or AND'ed (`Logic: 1`):
   | `ip.src.country` | `request.header.clientip` | 12 | 25 IP location (2-letter code) |
   | `ip.src.asnum` | `request.header.clientip` | 12 | 28 in ASN (number as a string) |
   | `http.request.headers["x-name"]` | `request.header.x-name` | 14 | 5 not equal — **access rules only**, see below |
+  | `cf.bot_management.ja3_hash` (Enterprise Bot Management) | `request.ja3-hash` | 23 | 2 equals — checked live 2026-12-27, `byteplus-global` only |
+
+  **Enterprise Bot Management fields** other than JA3 have no condition:
+  `cf.bot_management.score` and `cf.bot_management.verified_bot` /
+  `cf.client.bot` → the closest is BytePlus's managed bot classification
+  (`SystemBotEnable: 1` on the host — off by default): Approximate, it uses
+  BytePlus's own signatures, not a score. `cf.bot_management.ja4`,
+  `cf.bot_management.js_detection.passed`, `cf.bot_management.detection_ids`
+  and `cf.threat_score` → **not possible**; report each rule that uses them.
+
+  **Bot statistics rules** (`CreateBotAnalyseProtectRule`, checked live
+  2026-12-27) count per `Field` (`CLIENTIP`, `HEADER:x`, `ARGS:x`, `COOKIE:x`,
+  `JA3HASH`) over `StatisticalDuration` seconds and act with `ActionType` (0
+  observe, 2 block, 6 JS challenge, 7 CAPTCHA, 10 proof of work, 11 drop;
+  `EffectTime` 30–86400). Use them only for a Cloudflare rate limit keyed on
+  JA3 that also challenges — a plain rate limit is a `CreateCCRule`. Listing
+  them needs `Region: "byteplus-global"` and `BotSpace`: `"BotRepeat"`
+  (`StatisticalType` 2) or `"BotFrequency"` (`StatisticalType` 1); the id
+  comes back as `Result.Id`, and `DeleteBotAnalyseProtectRule` takes `{"Id": …}`.
 
   `Property` is `0` throughout. **`ObjType 2` is the method, not the path** —
   a path test written with `ObjType 2` matches nothing useful. An empty

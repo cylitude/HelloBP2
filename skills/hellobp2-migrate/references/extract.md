@@ -83,6 +83,10 @@ Read or Grep when planning. Values copied by hand get mangled, and long ones
 | Load balancers | `GET /zones/<id>/load_balancers` | name, default_pools, fallback_pool, steering_policy, proxied, ttl |
 | Custom hostnames | `GET /zones/<id>/custom_hostnames` — paginate | hostname, status, ssl.status |
 | Certificate packs | `GET /zones/<id>/ssl/certificate_packs -q status=all` | type, status, hosts, first certificate's issuer and expires_on |
+| Uploaded certificates (Business, Enterprise) | `GET /zones/<id>/custom_certificates` — paginate | id, hosts, issuer, expires_on, bundle_method, status. **Never the key** — Cloudflare doesn't return it |
+| mTLS client certificates | `GET /zones/<id>/client_certificates -q status=active` and `GET /zones/<id>/certificate_authorities/hostname_associations` | count, the hostnames mTLS applies to, whether the CA is the customer's own (`mtls_certificate_id`) |
+| API Shield (Enterprise add-on) | `GET /zones/<id>/api_gateway/configuration` and `GET /zones/<id>/api_gateway/operations -q per_page=1` | auth id characteristics; `result_info.total_count` of saved endpoints |
+| Regional Services (Enterprise add-on) | `GET /zones/<id>/addressing/regional_hostnames` | hostname, region_key |
 | Universal SSL | `GET /zones/<id>/ssl/universal/settings` | as returned |
 | Managed headers | `GET /zones/<id>/managed_headers` | ids of enabled request and response headers |
 | Healthchecks | `GET /zones/<id>/healthchecks` | name, address, type, path, interval |
@@ -110,6 +114,7 @@ Use the zone's `account.id`.
 | Section | Call | Keep |
 |---|---|---|
 | Lists | `GET /accounts/<account_id>/rules/lists`, then `GET /accounts/<account_id>/rules/lists/<list_id>/items` for each — paginate with `-q cursor=<result_info.cursors.after>` | name, kind, items. Needed to resolve `$name` in rule expressions |
+| Account WAF rulesets (Enterprise) | `GET /accounts/<account_id>/rulesets/phases/<phase>/entrypoint` for `http_request_firewall_custom`, `http_ratelimit` and `http_request_firewall_managed`; for each `execute` rule, `GET /accounts/<account_id>/rulesets/<action_parameters.id>` | the rules, and the `execute` rule's `expression` — it says which zones (`cf.zone.name`) they apply to. Keep only rules that apply to this zone, and map them exactly like the zone's own rules, placed **before** them: in each phase Cloudflare runs the account ruleset first |
 | Bulk Redirects | `GET /accounts/<account_id>/rulesets/phases/http_request_redirect/entrypoint` | the rules; then keep the items of each list they reference whose `source_url` host is in this zone |
 
 ### Already on BytePlus
@@ -188,8 +193,11 @@ Settings:Read · page rules → Page Rules:Read · rulesets → Zone WAF:Read ·
 firewall rules, IP access rules, User-Agent rules, Zone Lockdown → Firewall
 Services:Read · bot management → Bot Management:Read · Authenticated Origin
 Pulls → SSL and Certificates:Read · Email Routing → Email Routing Rules:Read ·
-lists → Account Filter Lists:Read · Bulk Redirects → Account Rulesets:Read ·
-Logpush → Logs:Read.
+lists → Account Filter Lists:Read · Bulk Redirects and account WAF rulesets →
+Account Rulesets:Read · uploaded certificates and mTLS client certificates →
+SSL and Certificates:Read · API Shield → API Gateway:Read · Logpush → Logs:Read.
+A 403 on API Shield, Regional Services or account rulesets on a plan without
+them is "not in use" (note), not an error.
 
 **Report errors before planning.** A plan built from an inventory that is
 missing DNS records or firewall rules is wrong in ways the user cannot see.

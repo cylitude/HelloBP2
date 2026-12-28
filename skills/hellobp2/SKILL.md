@@ -323,6 +323,12 @@ before writing any config payload.
 - **WAF rules only apply to CDN traffic once the domain is in WAF.**
   `CreateVolcWafServicesByBytePlusCDN {Domains: [...]}` does that; it is a write
   with billing impact.
+- **WAF modules have their own switches, and some start off.** After
+  onboarding, vulnerability protection, rate limiting and IP lists are on, but
+  **custom bot rules (`CustomBotEnable`) and bot statistics rules
+  (`BotRepeatEnable`, `BotFrequencyEnable`) are off**: rules created there are
+  stored and listed but don't run. Turn the module on with
+  `UpdateWafServiceControl {Host, CustomBotEnable: 1}`; check with `ListDomain`.
 - **Conditional logic: delivery policy first, Rules Engine when the policy
   can't express it.** Cache, browser-cache, compression and conditional-origin
   rules take path, directory and file-type conditions in the policy itself;
