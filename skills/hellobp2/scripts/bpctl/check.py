@@ -382,6 +382,13 @@ BYTEPLUS_GAP = re.compile(
     r"no .{0,40}(equivalent|condition|operator)|"
     r"bytepl\w*[^.]{0,40}\b(redirects? to a url|applies host-wide|host-wide)", re.I)
 RULE_KINDS = ("rule", "IP access rule", "User-Agent rule", "lockdown")
+# A rule called no_equivalent whose own why names a BytePlus alternative — "the
+# loose preset is an alternative", "held back rather than a weaker block",
+# "intentionally omitted" — is approximate by the playbook's definition. No
+# Claude plan's no_equivalent reason reads like this; the over-held ones do.
+ADMITS_ALTERNATIVE = re.compile(
+    r"\balternative\b|not an? (exact )?equivalent|\bparity\b|\bweaker\b|\bomitted\b|held back|not included|"
+    r"intentionally|rather than|\bclosest\b|\bnearest\b|could (be )?(approximat|carr|map)|approximat", re.I)
 RULES_ENGINE_WRITES = ("CreateRuleEngineTemplate", "UpdateRuleEngineTemplate")
 # Cloudflare rule actions BytePlus always has a home for (a policy field or the Rules Engine).
 ALWAYS_MAPS = {"redirect": "RedirectionRewrite or the Rules Engine", "rewrite": "the header, URL or "
@@ -444,6 +451,16 @@ def deferral_problems(items: list, units: list) -> list:
                             "Checks before going live, billing, WAF onboarding and 'the customer decides' are "
                             "not reasons — if the item's playbook maps it, make it migrated or approximate with "
                             "its steps and put the check in notes")
+    for item in items:
+        if item.get("status") != "not_migrated" or item.get("reason") != "no_equivalent":
+            continue
+        if not any(str(r) in security_units for r in item.get("cloudflare_refs") or []):
+            continue
+        if ADMITS_ALTERNATIVE.search(f"{item.get('why') or ''} {item.get('byteplus') or ''}"):
+            problems.append(f"{str(item.get('feature') or item.get('ref'))[:60]}: no_equivalent, but its why "
+                            "names a BytePlus alternative — that is approximate: build the alternative with its "
+                            "steps (migration_add_steps / migration_add_to_policy) and say in differs what isn't "
+                            "the same. no_equivalent is only for what BytePlus has nothing for")
     held_rules = [i for i in rule_items if i.get("status") == "not_migrated"
                   and i.get("reason") in ("needs_person", "no_equivalent")]
     if len(rule_items) >= 8 and len(held_rules) > MAX_RULES_HELD * len(rule_items):

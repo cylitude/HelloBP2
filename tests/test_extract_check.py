@@ -543,3 +543,11 @@ def test_a_rules_engine_item_is_approximate_until_edge_tested(extracted):
                                                                     differs="rule order not edge-tested")
     _plan(root, [POLICY, rule], items, stays_on_cloudflare=["Email Routing"])
     assert check.check(root)["ok"], check.check(root)["errors"]
+
+
+def test_no_equivalent_that_names_an_alternative_is_approximate():
+    held = {"ref": "R1", "feature": "managed rules", "status": "not_migrated", "reason": "no_equivalent",
+            "cloudflare_refs": ["R1"], "why": "The loose preset is an alternative, not an equivalent protection set"}
+    assert any("names a BytePlus alternative" in p for p in check.deferral_problems([held], RULE_UNITS))
+    held["why"] = "BytePlus WAF has no JA4 condition"
+    assert check.deferral_problems([held], RULE_UNITS) == []

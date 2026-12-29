@@ -57,7 +57,7 @@ from . import extract as extract_mod
 from .config import account_files, connector_only_in, load_cloudflare_credentials, load_credentials, mask, resolve_live
 from .services import SERVICES, resolve, service_table
 
-VERSION = "2.5.2"
+VERSION = "2.5.3"
 
 # The skill directory: .../skills/hellobp2/, two levels above this module
 # (bpctl/ -> scripts/ -> hellobp2/). Reference files are resolved from here.

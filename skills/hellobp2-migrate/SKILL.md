@@ -260,7 +260,8 @@ be one `not_migrated` item citing its section (`waiting_rooms`), or a line of
     SSL mode, WebSockets, HSTS) migrate. A rule held as `needs_person` must
     say what BytePlus can't do ("no verified header-missing condition");
     billing, WAF onboarding and "confirm before going live" are notes, not
-    reasons. The check refuses a plan that holds these back, or that leaves
+    reasons. A rule whose BytePlus alternative isn't exact is `approximate`
+    with its steps, never `no_equivalent`. The check refuses a plan that holds these back, or that leaves
     more than a third of its items `needs_person`;
   - `cloudflare_only`: Waiting Rooms, Spectrum, Zaraz, Page Shield, Cache
     Reserve, Network Error Logging, Access / Zero Trust, Custom Hostnames, DDoS

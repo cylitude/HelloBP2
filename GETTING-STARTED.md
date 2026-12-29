@@ -9,7 +9,7 @@ minutes. Work down it in order; each section assumes the one before it passed.
 | | |
 |---|---|
 | **Install** | [§2](#2-install) — one command, any agent |
-| **Prove the code is sound** | [§4](#4-run-the-test-suite) — 270 tests, no credentials needed |
+| **Prove the code is sound** | [§4](#4-run-the-test-suite) — 271 tests, no credentials needed |
 | **Prove your account works** | [§5](#5-validate-against-your-byteplus-account) — the validation ladder |
 | **Actually use it** | [§6](#6-how-you-actually-use-it) — the part that surprises people |
 | **When it breaks** | [§9](#9-troubleshooting) |
@@ -143,7 +143,7 @@ removes the symlinks; it never touches your checkout.
 bpctl --version
 ```
 
-Expected: `bpctl 2.5.2`
+Expected: `bpctl 2.5.3`
 
 If you get `command not found`, `~/.local/bin` is not on your PATH — the
 installer prints the exact line to add. You can bypass PATH entirely at any

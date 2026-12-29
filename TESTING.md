@@ -1046,3 +1046,21 @@ gap, not that the gap is real — clear playbook wording is what keeps weaker
 models from inventing one. No run wrote anything (audit log unchanged).
 
 270 tests.
+
+### 24.6 Doubao on 2.5.2, and "no equivalent" with an alternative (2.5.3)
+
+Doubao on 2.5.2, through the connector: **65/69**, 54 calls in about 12
+minutes, 62 steps (15 of its own: Rules Engine templates and bindings, WAF
+rules), check clean, no writes. With `needs_person` now needing a BytePlus gap,
+it filed the same four WAF rules (WC01, WM01, IA2, IA3) as `no_equivalent`
+instead — each with a why that names the BytePlus alternative itself ("the
+loose preset is an alternative", "a per-host CAPTCHA on an IP group is an
+alternative", "held back rather than a weaker block", "intentionally omitted").
+
+2.5.3: the check refuses `no_equivalent` on a rule whose why or byteplus names
+an alternative (alternative, not an equivalent, parity, weaker, omitted, held
+back, rather than, closest, nearest, approximate…) — that is approximate, built
+with its steps. No `no_equivalent` reason in the 13 saved Claude and Haiku plans
+reads like that (all pass); Doubao's four do (all refused).
+
+271 tests.
