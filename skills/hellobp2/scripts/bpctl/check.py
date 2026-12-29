@@ -367,6 +367,22 @@ SETTING_HOLD = re.compile(r"\bCAA\b|can(no|')t be issued|issu\w* (is |was )?(blo
 MAX_NEEDS_PERSON = 0.34
 # Of the zone's rules, at most this share may be held back (needs_person or no_equivalent).
 MAX_RULES_HELD = 0.5
+# A security or delivery rule held back as needs_person must say what BytePlus
+# can't do. "Confirm before provisioning", "not built in this assessment" and
+# "the customer decides" are follow-up checks, not reasons: every Claude plan
+# that held a rule named the gap; the weaker agents' plans that held too much
+# didn't. Checked on the why text of the item.
+BYTEPLUS_GAP = re.compile(
+    r"bytepl\w*('s)? (\w+ ){0,3}(has|have) no|bytepl\w*[^.]{0,60}\b(can'?t|cannot|doesn'?t|does not|won'?t|"
+    r"isn'?t able|lacks|can only|only (redirect|count|match))\b|"
+    r"\bno (verified|equivalent|bytepl\w*|\w+ (condition|operator|equivalent|setting|field|form|key|area code))|"
+    r"has no (verified |\w+ ){0,2}(condition|operator|equivalent|form|setting)|"
+    r"not (verified|documented|supported|stored)|unverified|undocumented|"
+    r"would (block|open|switch off|challenge|count|serve|widen|expose)|"
+    r"no .{0,40}(equivalent|condition|operator)|"
+    r"bytepl\w*[^.]{0,40}\b(redirects? to a url|applies host-wide|host-wide)", re.I)
+RULE_KINDS = ("rule", "IP access rule", "User-Agent rule", "lockdown")
+RULES_ENGINE_WRITES = ("CreateRuleEngineTemplate", "UpdateRuleEngineTemplate")
 # Cloudflare rule actions BytePlus always has a home for (a policy field or the Rules Engine).
 ALWAYS_MAPS = {"redirect": "RedirectionRewrite or the Rules Engine", "rewrite": "the header, URL or "
                "origin rewrite fields, or the Rules Engine", "route": "Origin / OriginHost / OriginRewrite",
@@ -416,6 +432,18 @@ def deferral_problems(items: list, units: list) -> list:
                 problems.append(f"{str(item.get('feature') or item.get('ref'))[:60]}: Cloudflare {act} rules "
                                 f"always have a BytePlus home ({ALWAYS_MAPS[act]}; topic migrate-mapping) — "
                                 "migrate it, or approximate it and say what differs")
+    security_units = {u["ref"]: u for u in units if u.get("kind") in RULE_KINDS}
+    for item in items:
+        if item.get("status") != "not_migrated" or item.get("reason") != "needs_person":
+            continue
+        if not any(str(r) in security_units for r in item.get("cloudflare_refs") or []):
+            continue
+        if not BYTEPLUS_GAP.search(f"{item.get('why') or ''} {item.get('byteplus') or ''}"):
+            problems.append(f"{str(item.get('feature') or item.get('ref'))[:60]}: needs_person on a rule must say "
+                            "what BytePlus can't do (e.g. 'BytePlus has no verified header-missing condition'). "
+                            "Checks before going live, billing, WAF onboarding and 'the customer decides' are "
+                            "not reasons — if the item's playbook maps it, make it migrated or approximate with "
+                            "its steps and put the check in notes")
     held_rules = [i for i in rule_items if i.get("status") == "not_migrated"
                   and i.get("reason") in ("needs_person", "no_equivalent")]
     if len(rule_items) >= 8 and len(held_rules) > MAX_RULES_HELD * len(rule_items):
@@ -515,6 +543,11 @@ def check(root: Path, *, catalog=None) -> dict:
             if sid not in steps:
                 errors.append(f"{label}: step {sid!r} is not in steps.json")
             carried_by.setdefault(sid, []).append(item)
+        if status == "migrated" and any(str((steps.get(sid) or {}).get("action") or "") in RULES_ENGINE_WRITES
+                                        for sid in item.get("steps") or []):
+            errors.append(f"{label}: carried by a Rules Engine rule, so it is approximate, not migrated — the "
+                          "order in which the Rules Engine and the delivery policy apply is not edge-tested "
+                          "yet. Make it approximate and say so in differs")
 
     # Coverage.
     units = coverage_units(root) if have_inventory else []

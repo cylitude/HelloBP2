@@ -50,7 +50,8 @@ the connector's tools, and the same plan runner does the live work:
 | `bpctl migrate policy migration/<zone> --body-file F` | `migration_add_to_policy {zone, hosts, fields}` |
 | reading `inventory.json`, `coverage.json`, `raw/…` | `migration_read {zone, path}` (no `path`: list the folder) |
 | deciding items in `plan/report.json` | `migration_update {zone, items: [{ref, status, byteplus, why, steps, …}]}` — a batch at a time |
-| writing `plan/steps.json`, `plan/payloads/…` | `migration_save {zone, path, content}` — one call per file |
+| `bpctl migrate steps migration/<zone> --body-file F` | `migration_add_steps {zone, steps, replace?}` — up to 40 new steps a call |
+| writing another plan file (`plan/payloads/…`) | `migration_save {zone, path, content}` — one call per file; never rewrite `plan/steps.json` whole |
 | `bpctl migrate check migration/<zone>` | `migration_check {zone}` |
 | `bpctl migrate apply migration/<zone>` | `migration_preview {zone}` |
 | `… --live`, after the user's yes | `migration_apply {zone, confirm_token}` — starts in the background |
@@ -161,8 +162,11 @@ skill's gotchas, "Feature flags"). The extract saves the flags as
    with `bpctl migrate policy migration/<zone> --body-file rule.json`
    (`{"hosts": [...], "fields": {"RedirectionRewrite": …}}`) — it returns the
    step ids to cite. Rules Engine and WAF rule steps go **after** the drafted
-   steps in `plan/steps.json`, laid out exactly as
-   [plan-format.md](references/plan-format.md) describes. Several items may
+   steps: add them with `bpctl migrate steps migration/<zone> --body-file
+   steps.json` (`{"steps": [...]}`, a batch at a time; `"replace": true`
+   changes a step by id), laid out exactly as
+   [plan-format.md](references/plan-format.md) describes — never rewrite
+   `plan/steps.json` whole. Several items may
    share steps; keep each item's `ref`. Every write goes in `steps.json`; don't
    send any of them yourself.
 4. **Check**: `bpctl migrate check migration/<zone>`. It lists, one line each,
@@ -253,8 +257,11 @@ be one `not_migrated` item citing its section (`waiting_rooms`), or a line of
     documentation addresses included), unless it is held back for mTLS,
     Cloudflare Access, a Worker or Pages project, or the user's choice; settings
     with a direct field (Always Use HTTPS, TLS versions, HTTP/3, Brotli, IPv6,
-    SSL mode, WebSockets, HSTS) migrate. The check refuses a plan that holds
-    these back, or that leaves more than a third of its items `needs_person`;
+    SSL mode, WebSockets, HSTS) migrate. A rule held as `needs_person` must
+    say what BytePlus can't do ("no verified header-missing condition");
+    billing, WAF onboarding and "confirm before going live" are notes, not
+    reasons. The check refuses a plan that holds these back, or that leaves
+    more than a third of its items `needs_person`;
   - `cloudflare_only`: Waiting Rooms, Spectrum, Zaraz, Page Shield, Cache
     Reserve, Network Error Logging, Access / Zero Trust, Custom Hostnames, DDoS
     L7 overrides, Snippets, leaked-credential checks;

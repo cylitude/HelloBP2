@@ -1005,3 +1005,44 @@ Follow-ups in 2.5.1:
   challenge and managed-rule cases both weaker models held back are spelled out.
 
 Every earlier Claude and Haiku plan still passes the check's rules. 267 tests.
+
+### 24.5 Toward the same result from every agent (2.5.2, 2026-12-29)
+
+Doubao on 2.5.1, through the connector: **64/69**, 54 calls in about 6
+minutes, check clean, no writes. All 5 differences were WAF rules held as
+`needs_person` with reasons such as "confirm before provisioning" or "WAF
+onboarding is billed" — checks for later, not customer decisions.
+
+Changes in 2.5.2:
+
+| Change | Why |
+|---|---|
+| A rule held as `needs_person` must say what BytePlus can't do; billing, onboarding, "not built in this assessment", "the customer decides" and pre-go-live checks are refused | Every Claude plan that held a rule named the gap; Doubao's and Haiku's over-held plans didn't. Tested on all 12 saved Claude plans (all pass) and the Doubao and Haiku plans (5 and 6 items refused) |
+| `migration_add_steps` / `bpctl migrate steps`: up to 40 new steps a call, or replace a step by id | Haiku tried to rewrite the ~90-step plan file in one write; its output was cut off twice and it stopped with no report |
+| Playbook: an IP-range bot rule's `ValueString` placeholder is sent as a string by HelloBP | Haiku read "an integer is refused" as a blocker and held IA2, then invented a gap to pass the check |
+| Playbook: `path.extension` → "ends with" is case-sensitive, so approximate | Haiku reported WC01 migrated |
+| Playbook: an exact-path redirect whose target carries a fixed query is approximate (TargetPath may be encoded) | Haiku reported RD03 migrated |
+| Pointers: a country-only block migrates; a Cloudflare allow ending the checks is 1:1; managed rules are approximate | Doubao hedged on WC05, IA3 and WM01 |
+| The check refuses `migrated` on an item carried by a Rules Engine step (approximate until the edge test, as decided) | Haiku reported CA04 migrated |
+| Pointer: a Cloudflare skip carried as an Allow exempting exactly what was skipped (PermitFeature) is migrated | Haiku reported WC04 approximate |
+
+Claude Haiku, connector tools only, the user's one-line prompt, read-only,
+subscription (`apiKeySource: none`), each run fresh:
+
+| Run | Score | Left over |
+|---|---|---|
+| 2.5.0 | 61/69 | 6 rules held, 2 over-claimed |
+| stricter check | 68/69 | IA2 (string placeholder misread) |
+| + IA2 wording | 68/69 | WC01 (extension case) |
+| + extension rule | 58/69, no report | plan-file rewrite truncated |
+| + `migration_add_steps` | 68/69 | RD03 (fixed-query target) |
+| + fixed-query rule | 67/69 | CA04 (Rules Engine called migrated), WC04 (exact skip called approximate) |
+| + Rules Engine check, skip pointer | **69/69** | — (97 steps, check and preview clean, 6.6 minutes) |
+
+Each miss was a different row, each a rule the playbook didn't spell out or the
+check didn't enforce; each is now written down or checked, and the last run
+matched every row. The check can tell a reason names a BytePlus
+gap, not that the gap is real — clear playbook wording is what keeps weaker
+models from inventing one. No run wrote anything (audit log unchanged).
+
+270 tests.

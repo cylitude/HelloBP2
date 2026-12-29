@@ -240,7 +240,7 @@ def test_protocol_plumbing(env):
     assert {t["name"] for t in tools} == {"hellobp_status", "byteplus_catalog", "byteplus_call",
                                           "cloudflare_call", "cloudflare_profiles", "hellobp_reference",
                                           "migration_extract", "migration_draft", "migration_update",
-                                          "migration_add_to_policy",
+                                          "migration_add_to_policy", "migration_add_steps",
                                           "migration_check", "migration_save", "migration_read", "migration_preview",
                                           "migration_apply", "migration_status", "migration_verify", "migration_report"}
     # No tool lets the agent pick the account or arm writes.

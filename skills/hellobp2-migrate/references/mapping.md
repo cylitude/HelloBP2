@@ -247,6 +247,7 @@ no prefixes, no operators, no conditions. Split redirects by their source:
 | dynamic target (`target_url.expression`) | **Approximate** — Rules Engine, when the target follows from a regex capture; anything else (`lower()`, values from other fields) is Edge Functions or **manual** |
 | static target with a **conditional** scope (country, User-Agent, cookie, query string…) | **Approximate** — Rules Engine with the condition. As a plain `RedirectionRewrite` it would redirect everyone |
 | bulk redirect with `include_subdomains` or `subpath_matching` | **Approximate** — Rules Engine (rule-engine.md has the bulk-redirect mapping) |
+| exact path, but the **target carries a fixed query** (`/sale?utm_source=go`) | **Approximate** — a `RedirectionRewrite` with the query written into `TargetPath`. BytePlus may encode the `?`; until the edge test confirms the Location header, say so in `differs` |
 | page rule `forwarding_url` with a source host that isn't a CDN domain here | note — nothing to attach it to |
 
 For an auto redirect, split the target URL into protocol, host and path:

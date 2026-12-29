@@ -429,13 +429,14 @@ host and action. Conditions are OR'ed (`Logic: 2`) or AND'ed (`Logic: 1`):
   | Cloudflare field | `HttpObj` | `ObjType` | `Opretar` used |
   |---|---|---|---|
   | `http.request.uri.path` | `request.path` | 3 | 2 equals, 6 contains, 8 starts with, 10 ends with |
+  | `http.request.uri.path.extension in {"env" "git"}` | `request.path` | 3 | 10 ends with `.env`, one condition per extension, OR'ed — the rule is then **Approximate**: Cloudflare's extension ignores case and is only the part after the last dot; "ends with" is case-sensitive on the raw path. Say so in `differs` |
   | `http.request.uri.query` | `request.queryargs` | 4 | 6 contains, 16 regex |
   | `http.user_agent` | `request.header.ua` | 6 | 2 equals, 6 contains, 16 regex |
   | `http.request.method` | `request.method` | 2 | 2 equals (`"POST"`) |
   | `ip.src` (one address) | `request.header.clientip` | 12 | 2 equals |
   | `ip.src.country` | `request.header.clientip` | 12 | 25 IP location (2-letter code) |
   | `not ip.src.country in {"SG" "MY" …}` | `request.header.clientip` | 12 | 26 not in IP location — **one condition per country**, all AND'ed (`Logic: 1`) with the rule's other tests (verified 2026-12-28). A comma list in one value is stored too, but whether it is read as several countries is undocumented: don't use it |
-  | `ip.src in {192.0.2.0/24}` (a range) | `request.header.clientip` | 12 | 23 in IP group — `ValueString` is the `IpGroupId` as a string (`"6926"`; an integer is refused with `decode error`); create the group first with `AddIpGroup` (verified 2026-12-28). `Opretar 2` with a CIDR is stored, but "equal to" a range is undocumented: don't use it |
+  | `ip.src in {192.0.2.0/24}` (a range) | `request.header.clientip` | 12 | 23 in IP group — `ValueString` is the `IpGroupId` as a string (`"6926"`; an integer is refused with `decode error`); create the group first with `AddIpGroup` (verified 2026-12-28). In a plan write `"ValueString": "{{<AddIpGroup step>.Result.IpGroupId}}"` — HelloBP always sends `ValueString` as a string, so this works as is and is **not** a reason to hold the rule. `Opretar 2` with a CIDR is stored, but "equal to" a range is undocumented: don't use it |
   | `ip.src.asnum` | `request.header.clientip` | 12 | 28 in ASN (number as a string) |
   | `http.request.headers["x-name"]` | `request.header.x-name` | 14 | 5 not equal — **access rules only**, see below |
   | `cf.bot_management.ja3_hash` (Enterprise Bot Management) | `request.ja3-hash` | 23 | 2 equals — checked live 2026-12-27, `byteplus-global` only |

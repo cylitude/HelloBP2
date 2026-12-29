@@ -539,3 +539,51 @@ def add_to_policy(root: Path, hosts: list, fields: dict) -> dict:
     return {"ok": True, "updated": done,
             "steps": sorted({s for d in done for s in d["steps"]}),
             "next": "cite these step ids in the item's steps (migration_update)"}
+
+
+MAX_STEPS_PER_CALL = 40
+
+
+def add_steps(root: Path, steps: list, replace: bool = False) -> dict:
+    """Append steps to plan/steps.json, a batch at a time, so no agent has to
+    rewrite the whole plan. A step whose id already exists is refused unless
+    `replace` is set, then it is replaced in place (same position). A step may
+    carry its payload inline as `body` instead of a payload file."""
+    if not isinstance(steps, list) or not steps:
+        raise ScaffoldError("steps must be a non-empty list of step objects (shape in topic migrate-plan-format)")
+    if len(steps) > MAX_STEPS_PER_CALL:
+        raise ScaffoldError(f"at most {MAX_STEPS_PER_CALL} steps per call; send the rest in another call")
+    steps_path = root / "plan" / "steps.json"
+    try:
+        plan = json.loads(steps_path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ScaffoldError("no plan/steps.json: run migration_draft first") from exc
+    existing = plan.setdefault("steps", [])
+    index = {str(s.get("id")): n for n, s in enumerate(existing)}
+    added, replaced, refused = [], [], []
+    for step in steps:
+        if not isinstance(step, dict) or not step.get("id"):
+            refused.append({"step": str(step)[:80], "why": "a step is an object with an id"})
+            continue
+        sid = str(step["id"])
+        if not (step.get("service") and step.get("action")) and step.get("kind") != "cloudflare" \
+                and step.get("kind") != "wait":
+            refused.append({"id": sid, "why": "a BytePlus step needs service and action (a Cloudflare step "
+                                              "kind: cloudflare; a pause kind: wait)"})
+            continue
+        if sid in index:
+            if not replace:
+                refused.append({"id": sid, "why": "this id is already in the plan; use another id, or "
+                                                  "replace: true to change that step"})
+                continue
+            existing[index[sid]] = step
+            replaced.append(sid)
+        else:
+            index[sid] = len(existing)
+            existing.append(step)
+            added.append(sid)
+    if added or replaced:
+        steps_path.write_text(json.dumps(plan, indent=1, ensure_ascii=False), encoding="utf-8")
+    return {"ok": not refused, "added": added, "replaced": replaced, "refused": refused,
+            "steps_in_plan": len(existing),
+            "next": "cite these ids in the items they carry with migration_update, then migration_check"}

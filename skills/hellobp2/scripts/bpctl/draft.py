@@ -35,17 +35,20 @@ CHALLENGES = ("challenge", "js_challenge", "managed_challenge")
 PLAYBOOK = {
     ("access_rules", "whitelist"): "WAF Allow ACL (CreateAclRule AclType Allow) — migrated when no Cloudflare "
         "block or challenge covers any of its addresses; ranges that do are split first (topic migrate-waf, "
-        "Overlapping allow and block). Never a CDN allow list",
+        "Overlapping allow and block). Never a CDN allow list. Cloudflare's allow skips its security checks "
+        "too, so a BytePlus Allow ending them is the 1:1 behaviour, not a reason to hold it",
     ("access_rules", "block"): "IpAccessRule deny on every host's delivery policy (migration_add_to_policy), or a "
         "WAF Block ACL — migrated",
     **{("access_rules", a): "WAF bot rule per host (CreateCustomBotConfig, Action js or captcha); a range goes "
-        "in an IP group (AddIpGroup) with Opretar 23 and the group id as a string — approximate "
+        "in an IP group: an AddIpGroup step, then the condition ObjType 12, Opretar 23, "
+        "ValueString \"{{<that step>.Result.IpGroupId}}\" (HelloBP sends it as a string) — approximate "
         "(topic migrate-waf)" for a in CHALLENGES},
     ("ua_rules", "block"): "UaAccessRule deny on the hosts' delivery policies — migrated",
     **{("ua_rules", a): "WAF bot rule per host on request.header.ua, Action js or captcha — approximate; "
         "never a CDN deny (topic migrate-mapping, User-Agent blocking)" for a in CHALLENGES},
-    ("http_request_dynamic_redirect", None): "RedirectionRewrite on the hosts' policies for an exact path; a "
-        "prefix, wildcard, regex or query condition goes to the Rules Engine — migrated or approximate "
+    ("http_request_dynamic_redirect", None): "RedirectionRewrite on the hosts' policies for an exact path — "
+        "migrated; approximate when the target carries a fixed query (it goes into TargetPath, which BytePlus "
+        "may encode). A prefix, wildcard, regex or query condition goes to the Rules Engine — approximate "
         "(topic migrate-mapping, Redirects)",
     ("http_request_transform", None): "OriginRewrite on the hosts' policies (URL rewrite) — migrated "
         "(topic migrate-mapping, URI rewrites)",
@@ -66,15 +69,18 @@ PLAYBOOK = {
     ("http_ratelimit", None): "WAF CC rule per host (CreateCCRule) — approximate when the counting key or "
         "period differs (topic migrate-waf)",
     ("http_request_firewall_managed", "execute"): "UpdateVulnerabilityConfig per host: RuleMode loose for the "
-        "Free Managed Ruleset, normal for the Managed Ruleset — approximate (topic migrate-waf, Managed rules)",
+        "Free Managed Ruleset, normal for the Managed Ruleset — approximate, the signature sets differing is "
+        "what approximate says (topic migrate-waf, Managed rules)",
     ("http_request_firewall_managed", "skip"): "a managed-rule exception — topic migrate-waf, Managed rules",
     ("http_request_firewall_custom", "block"): "a CDN access rule (IP, User-Agent, country, referer) when the "
-        "condition is only that; otherwise a WAF rule — migrated or approximate. A header-absent condition "
-        "is needs_person (topic migrate-waf)",
+        "condition is only that — migrated (a country list is AreaAccessRule deny; two providers' geolocation "
+        "data differing is not a difference to report); otherwise a WAF rule — approximate when a condition "
+        "isn't exact (a path.extension test becomes 'ends with', which is case-sensitive: approximate). Only a header-absent condition is needs_person (topic migrate-waf)",
     **{("http_request_firewall_custom", a): "WAF bot rule per host, Action js or captcha — approximate "
         "(topic migrate-waf)" for a in CHALLENGES},
-    ("http_request_firewall_custom", "skip"): "carry the skip only for what it skips (a rate-limit exception "
-        "is a CC rule exception) — never a broad WAF allow (topic migrate-waf)",
+    ("http_request_firewall_custom", "skip"): "a WAF Allow ACL for the same addresses and path with PermitFeature "
+        "set to exactly what Cloudflare skipped (a rate-limit skip is httpflood) — migrated, since it exempts the "
+        "same checks; approximate only if it has to exempt more. Never a broad allow (topic migrate-waf)",
 }
 
 
@@ -164,7 +170,7 @@ def draft(root: Path) -> dict:
                      "HTTPS" + (" and WAF onboarding" if built["waf"] else "") + ". Now decide each todo item: "
                      "read topic migrate-mapping for it; put a host-scoped rule into that host's delivery "
                      "policy with migration_add_to_policy (it returns the step ids to cite); add Rules Engine "
-                     "and WAF rule steps after the existing ones with migration_save; then migration_update "
+                     "and WAF rule steps with migration_add_steps, a batch at a time (never rewrite steps.json); then migration_update "
                      "the item as migrated or approximate with those steps. not_migrated is only for what "
                      "BytePlus can't do, and needs_person only for a decision the customer must make."),
             "first_todo": [{"ref": i["ref"], "feature": i["feature"], **({"playbook": i["playbook"]}

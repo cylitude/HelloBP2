@@ -128,3 +128,20 @@ def test_add_to_policy_puts_host_rules_first_and_joins_lists(tmp_path):
                                {"IpAccessRule": {"Switch": True, "RuleType": "allow", "Ip": ["10.0.0.1"]}})
     missing = scaffold.add_to_policy(root, ["nope.example.com"], {"IPv6": {"Switch": False}})
     assert not missing["ok"] and "www.example.com" in missing["error"]
+
+
+def test_add_steps_appends_a_batch_and_replaces_only_when_asked(tmp_path):
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    (plan / "steps.json").write_text(json.dumps({"steps": [{"id": "001", "service": "cdn", "action": "X"}]}))
+    out = scaffold.add_steps(tmp_path, [{"id": "w1", "service": "waf", "action": "AddIpGroup", "body": {}},
+                                        {"id": "w2", "service": "waf", "action": "CreateCustomBotConfig",
+                                         "body": {"ValueString": "{{w1.Result.IpGroupId}}"}}])
+    assert out["ok"] and out["added"] == ["w1", "w2"] and out["steps_in_plan"] == 3
+    again = scaffold.add_steps(tmp_path, [{"id": "w1", "service": "waf", "action": "AddIpGroup"}])
+    assert not again["ok"] and again["refused"][0]["id"] == "w1"
+    fixed = scaffold.add_steps(tmp_path, [{"id": "w1", "service": "waf", "action": "AddIpGroup", "body": {"Name": "g"}}],
+                               replace=True)
+    ids = [s["id"] for s in json.loads((plan / "steps.json").read_text())["steps"]]
+    assert fixed["replaced"] == ["w1"] and ids == ["001", "w1", "w2"]
+    assert not scaffold.add_steps(tmp_path, [{"id": "x"}])["ok"], "a step needs service and action"

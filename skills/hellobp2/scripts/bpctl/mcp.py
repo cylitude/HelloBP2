@@ -116,10 +116,10 @@ Rules:
 5. Never ask for, print or echo a credential. hellobp_status shows which account is in use, masked.
 6. Several Cloudflare tokens may be saved under names. Call cloudflare_profiles with the zone to find the one that can see it, then pass that name as `profile` to cloudflare_call. You can choose among saved names only; you cannot add, remove or unlock one.
 7. Before writing a config payload, read hellobp_reference topic "gotchas". For a Cloudflare migration, read topic "migrate" first and follow it; report every feature that cannot carry across.
-8. A Cloudflare migration or assessment, in order — always from the start, even if the zone's folder already holds a plan or a report: migration_extract (reads the whole zone; never read it call by call; it moves anything earlier to archive/) → migration_draft (writes the fixed-rule part of the plan — certificates, encryption policy, one delivery policy per host, domains, HTTPS, WAF onboarding — and leaves every rule that needs judgment todo) → read topic "migrate" and its playbooks → for each todo item: a host-scoped rule goes into those hosts' delivery policies with migration_add_to_policy; a Rules Engine or WAF rule is a new step added after the existing ones with migration_save; then migration_update the item with the steps that carry it, a batch at a time → migration_check, fix every error it lists, and check again until it is clean → migration_preview → migration_report. For a migration, then show the user what it will create, get one explicit yes for the whole plan, migration_apply with the token, migration_status until it has finished, migration_report again. Never one byteplus_call per step.
+8. A Cloudflare migration or assessment, in order — always from the start, even if the zone's folder already holds a plan or a report: migration_extract (reads the whole zone; never read it call by call; it moves anything earlier to archive/) → migration_draft (writes the fixed-rule part of the plan — certificates, encryption policy, one delivery policy per host, domains, HTTPS, WAF onboarding — and leaves every rule that needs judgment todo) → read topic "migrate" and its playbooks → for each todo item: a host-scoped rule goes into those hosts' delivery policies with migration_add_to_policy; a Rules Engine or WAF rule is a new step added with migration_add_steps (a batch at a time; never rewrite steps.json); then migration_update the item with the steps that carry it, a batch at a time → migration_check, fix every error it lists, and check again until it is clean → migration_preview → migration_report. For a migration, then show the user what it will create, get one explicit yes for the whole plan, migration_apply with the token, migration_status until it has finished, migration_report again. Never one byteplus_call per step.
 9. An assessment is finished only when migration_report has rendered the report from a plan that passed migration_check in this conversation — show that report. Never show, attach or summarise a report from an earlier run or from archive/, and never read the migration folder with the app's own file tools: only with migration_read. If you cannot finish the plan, say how many items are still todo; don't give an assessment of your own instead.
 10. HelloBP moves configuration only. DNS stays on Cloudflare and traffic is not switched: don't recommend or plan a cutover unless the user explicitly asks for one.
-11. Migrate what the playbook maps, with its steps — don't hold it back to be safe. Every proxied host becomes a CDN domain with the origin Cloudflare uses, placeholder and documentation addresses included; hold a host back only for mTLS, Cloudflare Access, a Worker or Pages project, or the user leaving it out. Settings with a direct BytePlus field (Always Use HTTPS, TLS versions, HTTP/3, Brotli, IPv6, SSL mode, WebSockets, HSTS) migrate. needs_person is only for a decision the customer must make — name it. Checks to do after the run go in the item's notes, never in its status; migration_check refuses a plan that defers what the playbook maps.
+11. Migrate what the playbook maps, with its steps — don't hold it back to be safe. Every proxied host becomes a CDN domain with the origin Cloudflare uses, placeholder and documentation addresses included; hold a host back only for mTLS, Cloudflare Access, a Worker or Pages project, or the user leaving it out. Settings with a direct BytePlus field (Always Use HTTPS, TLS versions, HTTP/3, Brotli, IPv6, SSL mode, WebSockets, HSTS) migrate. needs_person is only for a decision the customer must make — name it; on a rule, say what BytePlus can't do. Billing, WAF onboarding, 'not built in this assessment' and checks to do before going live are not reasons: they go in the item's notes, never in its status; migration_check refuses a plan that defers what the playbook maps.
 """
 
 
@@ -128,6 +128,7 @@ READ_THROUGH_CONNECTOR = (
     "`bpctl …` command in this text has a connector tool: bpctl cf → cloudflare_call, bpctl call → "
     "byteplus_call, bpctl migrate extract → migration_extract, bpctl migrate draft → migration_draft, "
     "bpctl migrate update → migration_update, bpctl migrate policy → migration_add_to_policy, "
+    "bpctl migrate steps → migration_add_steps, "
     "writing migration files → "
     "migration_save, bpctl migrate check → migration_check, bpctl migrate apply → "
     "migration_preview / migration_apply, status → migration_status, verify → migration_verify, report → migration_report. "
@@ -455,7 +456,7 @@ TOOLS = [
         "steps (ids in plan/steps.json), hosts, differs (for approximate), flag, cloudflare, notes, extra "
         "cloudflare_refs — the item fields in topic migrate-plan-format. Optionally "
         "sets the report's hosts list and stays_on_cloudflare. Returns how many items are still todo "
-        "and the next ones. Write steps and payloads with migration_save. Local only.",
+        "and the next ones. Add steps with migration_add_steps. Local only.",
         {"zone": {"type": "string"},
          "items": {"type": "array", "items": {"type": "object"},
                    "description": "[{ref, status, byteplus, why, reason?, steps?, hosts?, differs?, flag?}]"},
@@ -480,6 +481,22 @@ TOOLS = [
                    "description": "the hosts the Cloudflare rule applies to"},
          "fields": {"type": "object", "description": "delivery-policy fields to add"}},
         required=("zone", "hosts", "fields"),
+        read_only=False,
+    ),
+    _tool(
+        "migration_add_steps",
+        "Add steps to a migration plan",
+        "Append new steps to plan/steps.json — Rules Engine templates and bindings, WAF rules, IP groups — "
+        "a batch at a time (up to 40 per call), after the steps already there. Never rewrite the whole "
+        "plan with migration_save: add what is missing with this tool. Each step is an object as in topic "
+        "migrate-plan-format (id, stage, what, hosts, service, action, body, region, readback …); put the "
+        "payload inline as body. A step can use an earlier step's result as {{<id>.Result.<field>}}. An id "
+        "already in the plan is refused, unless replace is true, which replaces that step in place. "
+        "Returns the ids to cite in the items' steps. Local only.",
+        {"zone": {"type": "string"},
+         "steps": {"type": "array", "items": {"type": "object"}, "description": "the new steps, in order"},
+         "replace": {"type": "boolean", "description": "replace steps whose id is already in the plan"}},
+        required=("zone", "steps"),
         read_only=False,
     ),
     _tool(
@@ -670,6 +687,7 @@ class Server:
             "migration_draft": self.tool_migration_draft,
             "migration_update": self.tool_migration_update,
             "migration_add_to_policy": self.tool_migration_add_to_policy,
+            "migration_add_steps": self.tool_migration_add_steps,
             "migration_save": self.tool_migration_save,
             "migration_read": self.tool_migration_read,
             "migration_preview": self.tool_migration_preview,
@@ -1098,6 +1116,16 @@ class Server:
         except (scaffold.ScaffoldError, ValueError, OSError) as exc:
             return {"ok": False, "error": str(exc)}
 
+    def tool_migration_add_steps(self, args):
+        from . import scaffold
+        root = self._zone_root(args.get("zone"))
+        if self._running(root):
+            return {"ok": False, "error": "a live run of this plan is in progress; wait for it to finish"}
+        try:
+            return scaffold.add_steps(root, args.get("steps"), bool(args.get("replace")))
+        except (scaffold.ScaffoldError, ValueError, OSError) as exc:
+            return {"ok": False, "error": str(exc)}
+
     def tool_migration_check(self, args):
         from . import check as check_mod
         from .cli import _catalog_names
@@ -1105,7 +1133,8 @@ class Server:
         result = check_mod.check(root, catalog=_catalog_names)
         result["zone"] = root.name
         result["next"] = ("migration_preview" if result["ok"]
-                          else "fix each error with migration_save, then migration_check again")
+                          else "fix each error (a step: migration_add_steps with replace; an item: migration_update; a "
+                                "policy rule: migration_add_to_policy), then migration_check again")
         return result
 
     def _extract_locked(self, root: Path, rel: str) -> bool:

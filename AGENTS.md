@@ -32,7 +32,7 @@ Otherwise call the script directly — it needs no installation:
 python3 <repo>/skills/hellobp2/scripts/bpctl.py --version
 ```
 
-Expected: `bpctl 2.5.1`. Resolve the path once and reuse it; your working
+Expected: `bpctl 2.5.2`. Resolve the path once and reuse it; your working
 directory is usually the user's project, not this repo.
 
 ## Credentials
@@ -283,11 +283,13 @@ answer:
    rule.json` (`{"hosts": [...], "fields": {...}}`).
    Decide every item (status, BytePlus target, why, steps), editing the file or
    with `bpctl migrate update migration/<zone> --body-file decisions.json`, and
-   write `plan/steps.json` and `plan/payloads/`
-   (`skills/hellobp2-migrate/references/plan-format.md`). Migrate what the
+   add Rules Engine and WAF steps with `bpctl migrate steps migration/<zone>
+   --body-file steps.json` (`{"steps": [...]}`, a batch at a time —
+   `skills/hellobp2-migrate/references/plan-format.md`). Migrate what the
    playbook maps, with its steps: every proxied host (placeholder origins
    included) and every setting with a direct BytePlus field. `needs_person` is
-   only for a decision the customer must make; checks for later go in `notes`.
+   only for a decision the customer must make — on a rule, say what BytePlus
+   can't do; billing, WAF onboarding and checks for later go in `notes`.
 4. `bpctl migrate check migration/<zone>` — fix every error (items still todo
    included) and check again until `"ok": true`. Every unit in `coverage.json`
    must be cited.

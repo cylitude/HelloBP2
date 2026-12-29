@@ -141,7 +141,8 @@ COMPLETE = [
      "cloudflare_refs": ["shop.example.com", "static.example.com"]},
     {"feature": "Always Use HTTPS", "status": "migrated", "steps": ["001"], "cloudflare_refs": ["always_use_https"]},
     {"feature": "Block /wp-admin", "status": "migrated", "steps": ["001"], "cloudflare_refs": ["SH-W01"]},
-    {"feature": "Partner skip", "status": "not_migrated", "reason": "needs_person", "cloudflare_refs": ["r-skip-2"]},
+    {"feature": "Partner skip", "status": "not_migrated", "reason": "needs_person", "cloudflare_refs": ["r-skip-2"],
+     "why": "BytePlus can't skip individual managed rules"},
     {"feature": "Static cache", "status": "migrated", "steps": ["001"],
      "cloudflare_refs": ["http_request_cache_settings r-cache-3"]},
     {"feature": "IP block 203.0.113.9", "status": "migrated", "steps": ["001"], "cloudflare_refs": ["203.0.113.9"]},
@@ -364,7 +365,7 @@ def test_update_fills_items_by_ref_until_none_are_todo(extracted):
     refs = [i["ref"] for i in json.loads((root / "plan" / "report.json").read_text())["items"]
             if i["status"] == "todo"]
     out = draft.update_items(root, [{"ref": refs[0], "status": "not_migrated", "reason": "needs_person",
-                                     "why": "x"}, {"ref": "no-such-ref", "status": "migrated"},
+                                     "why": "BytePlus has no verified header-missing condition"}, {"ref": "no-such-ref", "status": "migrated"},
                                     {"ref": refs[1], "colour": "red"}])
     assert out["updated"] == 1 and out["unknown_refs"] == ["no-such-ref"] and out["refused"]
     assert out["todo_left"] == len(refs) - 1
@@ -509,3 +510,36 @@ def test_a_reason_belongs_only_to_not_migrated_items():
 def test_a_host_may_be_held_for_access_control_bytePlus_cannot_enforce():
     why = "its /v1/private block needs x-api-key, which BytePlus can't enforce; creating it would leave it unprotected"
     assert check.deferral_problems([_held("shop.example.com", why)], HOST_UNITS) == []
+
+
+RULE_UNITS = [{"kind": "rule", "ref": "R1", "section": "http_request_firewall_custom", "action": "block"}]
+
+
+def _held_rule(why):
+    return {"ref": "R1", "feature": "a WAF rule", "status": "not_migrated", "reason": "needs_person",
+            "cloudflare_refs": ["R1"], "why": why}
+
+
+def test_a_held_rule_must_name_what_byteplus_cannot_do():
+    for why in ("Confirm matching parity on all hosts before provisioning.",
+                "Not built in this assessment; the customer decides.",
+                "WAF onboarding is billed; validate the preset first."):
+        assert any("what BytePlus can't do" in p for p in check.deferral_problems([_held_rule(why)], RULE_UNITS)), why
+    for why in ("BytePlus WAF has no verified 'header is missing' condition",
+                "BytePlus can't count by ASN; it would count every visitor together",
+                "BytePlus custom error pages redirect to a URL; Cloudflare served the HTML inline"):
+        assert check.deferral_problems([_held_rule(why)], RULE_UNITS) == [], why
+
+
+def test_a_rules_engine_item_is_approximate_until_edge_tested(extracted):
+    root, _, _ = extracted
+    rule = {"id": "060", "what": "cookie no-cache", "stage": "rules", "service": "cdn",
+            "action": "CreateRuleEngineTemplate", "body": {"Title": "r"}}
+    items = [dict(i) for i in COMPLETE]
+    next(i for i in items if i["feature"] == "Static cache")["steps"] = ["060"]
+    _plan(root, [POLICY, rule], items, stays_on_cloudflare=["Email Routing"])
+    assert any("carried by a Rules Engine rule" in e for e in check.check(root)["errors"])
+    next(i for i in items if i["feature"] == "Static cache").update(status="approximate",
+                                                                    differs="rule order not edge-tested")
+    _plan(root, [POLICY, rule], items, stays_on_cloudflare=["Email Routing"])
+    assert check.check(root)["ok"], check.check(root)["errors"]
