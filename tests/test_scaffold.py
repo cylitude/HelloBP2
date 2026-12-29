@@ -180,3 +180,17 @@ def test_hold_hosts_takes_a_host_out_of_every_step(tmp_path):
     assert by["W1"]["hosts"] == ["www.example.com"]
     with pytest.raises(scaffold.ScaffoldError):
         scaffold.hold_hosts(tmp_path, ["www.example.com"], "")
+
+
+def test_holding_a_host_recounts_the_step_labels(tmp_path):
+    plan = tmp_path / "plan"
+    plan.mkdir(parents=True)
+    steps = [{"id": "d-www", "service": "cdn", "action": "AddTemplateDomain", "body": {"Domain": "www.example.com"}},
+             {"id": "d-api", "service": "cdn", "action": "AddTemplateDomain", "body": {"Domain": "api.example.com"}},
+             {"id": "waf-on", "what": "Put the 2 CDN domains behind WAF (billed)", "service": "waf",
+              "action": "CreateVolcWafServicesByBytePlusCDN", "body": {"Domains": ["www.example.com", "api.example.com"]}}]
+    (plan / "steps.json").write_text(json.dumps({"steps": steps}))
+    (plan / "report.json").write_text(json.dumps({"items": []}))
+    scaffold.hold_hosts(tmp_path, ["api.example.com"], "kept on Cloudflare")
+    kept = {s["id"]: s for s in json.loads((plan / "steps.json").read_text())["steps"]}
+    assert kept["waf-on"]["what"] == "Put the 1 CDN domain behind WAF (billed)"

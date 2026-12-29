@@ -58,7 +58,7 @@ from . import extract as extract_mod
 from .config import account_files, connector_only_in, load_cloudflare_credentials, load_credentials, mask, resolve_live
 from .services import SERVICES, resolve, service_table
 
-VERSION = "2.5.4"
+VERSION = "2.5.5"
 
 # The skill directory: .../skills/hellobp2/, two levels above this module
 # (bpctl/ -> scripts/ -> hellobp2/). Reference files are resolved from here.
@@ -666,7 +666,41 @@ def connector_fields(name: str) -> dict:
             "args": args, "env": {}, "skills": skills,
             "cli_locked": connector_only_in(json.loads(account_path(name).read_text(encoding="utf-8"))),
             "write_policy": "preview-only; add the parameter --allow-live for a migration window",
-            "mcp_json": {"mcpServers": {f"hellobp2-{name}": {"command": command, "args": args}}}}
+            "mcp_json": {"mcpServers": {f"hellobp2-{name}": {"command": command, "args": args}}},
+            "prompts": connector_prompts(f"hellobp2-{name}")}
+
+
+def connector_prompts(server: str) -> list:
+    """Copy-paste prompts for any agent with the connector: replace <zone>
+    (and <host>, <reason>) and send. They name the tools, so the agent stays on
+    the connector and follows the same path every time."""
+    use = f"Use only the {server} connector's tools (no shell, no other skill)."
+    return [
+        {"title": "Check the connector", "prompt": f"{use} Call hellobp_status and tell me what it can do right now."},
+        {"title": "Assess a zone (changes nothing)",
+         "prompt": f"{use} Assess <zone> for a migration to BytePlus: migration_extract, migration_draft, decide "
+                   "every item from the playbook, migration_check until clean, migration_preview, then "
+                   "migration_report — show me the report."},
+        {"title": "Migrate a zone",
+         "prompt": f"{use} Migrate <zone>'s configuration to BytePlus. DNS stays on Cloudflare. Build and check "
+                   "the plan, run migration_preview and fix anything its preflight lists, then show me what it "
+                   "will create and ask me once before migration_apply. Follow the run with migration_status "
+                   "(wait_s 45) and show me the digest as it changes."},
+        {"title": "Migrate, keeping a host on Cloudflare",
+         "prompt": f"{use} Migrate <zone>'s configuration to BytePlus, but keep <host> on Cloudflare because "
+                   "<reason> (migration_hold_hosts). Then check, preview, show me the summary and ask me once "
+                   "before migration_apply."},
+        {"title": "How is it going?",
+         "prompt": f"{use} How is the <zone> migration going? Call migration_status with wait_s 45 and show me "
+                   "the digest; for each failed step, tell me its fix in plain words."},
+        {"title": "Resume after a failure",
+         "prompt": f"{use} Resume the <zone> migration. For each failed step in migration_status, tell me its "
+                   "fix and do what's yours to do (never re-create a made_but_differs step). Then "
+                   "migration_preview, show me what will run, and after my yes migration_apply with "
+                   "retry_failed: true."},
+        {"title": "Check and report",
+         "prompt": f"{use} Run migration_verify for <zone>, then migration_report, and show me the report."},
+    ]
 
 
 def _connector_text(name: str) -> str:
@@ -701,8 +735,9 @@ def _connector_text(name: str) -> str:
             "account first: an uploaded skill brings its own copy of bpctl.)\n"
             + head("Skill 1 (optional)") + f"{c['skills'][0]}\n"
             + head("Skill 2 (optional)") + f"{c['skills'][1]}\n"
-            "\nIn a new task, ask: \"What can the HelloBP connector do right now?\"\n"
-            f"Other MCP apps: `bpctl setup --connector {name} --json` gives the same as JSON.\n")
+            + head("Prompts to paste into a new task", "replace <zone>")
+            + "".join(f"{p['title']}:\n{p['prompt']}\n\n" for p in c["prompts"])
+            + f"Other MCP apps: `bpctl setup --connector {name} --json` gives the same as JSON.\n")
 
 
 def _write_account(path: Path, data: dict) -> None:
@@ -1125,6 +1160,11 @@ def cmd_migrate(args) -> int:
         bad = [r["id"] for r in prior.get("steps", {}).values() if r.get("status") in ("failed", "skipped")]
         if bad and not args.only:
             return _fail(f"the preview had failures (steps {', '.join(bad[:10])}). Fix the plan and preview again.")
+        blockers = (prior.get("preflight") or {}).get("problems") or []
+        if blockers and not args.only:
+            return _fail("the preview's preflight found what would stop this run: "
+                         + "; ".join(p.get("error", "") for p in blockers[:5]),
+                         hint="fix each one (the preview lists how), then preview again")
 
     credentials = _credentials(args)
     if not credentials.complete:
@@ -1152,7 +1192,18 @@ def cmd_migrate(args) -> int:
         runner.live_results(root / "run")
         return _emit(migrate_mod.verify(runner))
 
-    runner = migrate_mod.Runner(root, plan, bp_client=bp, cf_client=cf, live=live, bp_for_region=bp_for_region)
+    if live:
+        # A run started from another program can inherit "ignore SIGTERM"
+        # (Doubao's connector does): put the defaults back so it can be stopped.
+        # Every finished step is already saved, so a stop is safe to resume.
+        import signal
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                signal.signal(sig, signal.SIG_DFL)
+            except (ValueError, OSError):
+                pass
+    runner = migrate_mod.Runner(root, plan, bp_client=bp, cf_client=cf, live=live, bp_for_region=bp_for_region,
+                                notify=migrate_mod.notify if live else None)
     mode = "LIVE" if live else "preview"
     print(f"{mode}: {plan.get('zone')} — {len(plan['steps'])} steps, {summary['writes']} writes"
           f"{', ' + str(summary['waits']) + ' waits' if summary['waits'] else ''}", file=sys.stderr, flush=True)
@@ -1161,7 +1212,16 @@ def cmd_migrate(args) -> int:
     if args.step == "apply":
         result["check"] = {"warnings": checked["warnings"], "coverage": checked["coverage"]}
     if not live:
-        result["next"] = f"bpctl migrate apply {args.dir} --live" if result["ok"] else "fix the failed steps and preview again"
+        # What would stop the live run that can be seen now: the Cloudflare
+        # token's permissions, domains already on BytePlus, switched-off
+        # features, WAF steps without a region. Reads only.
+        result["preflight"] = migrate_mod.preflight(plan, bp=bp, cf=cf, root=root)
+        runner.state["preflight"] = result["preflight"]
+        runner._save_state()
+        if not result["preflight"]["ok"]:
+            result["ok"] = False
+        result["next"] = (f"bpctl migrate apply {args.dir} --live" if result["ok"] else
+                          "fix what the preflight or the failed steps name, then preview again")
     else:
         try:
             result["report"] = report_mod.render(root)

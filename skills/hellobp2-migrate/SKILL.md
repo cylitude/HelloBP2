@@ -56,7 +56,7 @@ the connector's tools, and the same plan runner does the live work:
 | `bpctl migrate check migration/<zone>` | `migration_check {zone}` |
 | `bpctl migrate apply migration/<zone>` | `migration_preview {zone}` |
 | `… --live`, after the user's yes | `migration_apply {zone, confirm_token}` — starts in the background |
-| `bpctl migrate status` | `migration_status {zone}`, about once a minute until `running` is false |
+| `bpctl migrate status` | `migration_status {zone, wait_s: 45}` until `running` is false; show its `digest`, and pass on each problem's `fix` |
 | `bpctl migrate verify` | `migration_verify {zone}` — drift check after a live run, reads only |
 | `bpctl migrate report` | `migration_report {zone}`, then show its `markdown_text` |
 

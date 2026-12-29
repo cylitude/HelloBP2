@@ -260,15 +260,32 @@ With the connector on `--allow-live` and both skills added, in a new task:
    be migrated, what is approximate, and what can't be migrated and why.
 2. **Approve once:** *"Migrate `<zone>` to BytePlus."* The agent shows what
    the preview says the plan creates and asks for one explicit yes.
-3. **Watch:** it starts the run and checks `migration_status` until it has
-   finished. Certificate validation can take about 20 minutes; a TXT record is
-   added in Cloudflare DNS for each certificate.
+3. **Watch:** it starts the run and follows it with `migration_status`
+   (`wait_s` 45), showing you a three-line digest — done, now, next — as it
+   changes. The run also sends desktop notifications: when a certificate is
+   issued, at the first failure, and when it finishes. Certificate validation
+   can take about 20 minutes; a TXT record is added in Cloudflare DNS for each
+   certificate. (`HELLOBP_NOTIFY=0` in the connector's environment turns
+   notifications off.)
 4. **Report:** `report.html` and `report.md` in the zone's folder, and the
    Markdown in the chat.
 
-If a step fails, the agent fixes the plan, previews again and asks again; the
-run resumes from where it stopped. Afterwards, set the connector back to
-preview-only.
+Before asking for your yes, the preview runs a **preflight**: the Cloudflare
+token's permissions, hosts already on BytePlus, features switched off for the
+account. Anything it finds comes with the fix, and the run won't start until
+it's clean.
+
+If a step fails, it comes with a kind and a fix: `temporary` (retry),
+`needs_you` (something only you can change, such as a token permission),
+`plan_bug` (the agent fixes the plan), `blocked` (follows an earlier failure)
+or `made_but_differs` (made, but read back differently — never re-created;
+`migration_verify` clears it when it means the same thing). After the fix the
+agent previews again and asks again; the run resumes from where it stopped.
+Afterwards, set the connector back to preview-only.
+
+**Ready-made prompts:** `bpctl setup --connector <account>` ends with prompts
+to paste — check, assess, migrate, migrate keeping a host on Cloudflare, how is
+it going, resume, check and report. Replace `<zone>` and send.
 
 ---
 

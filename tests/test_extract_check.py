@@ -560,3 +560,25 @@ def test_a_held_host_must_not_be_created_by_any_step():
     steps = [{"id": "d-api", "action": "AddTemplateDomain", "body": {"Domain": "api.example.com"}}]
     assert any("migration_hold_hosts" in p for p in check.held_host_problems(items, units, steps))
     assert check.held_host_problems(items, units, []) == []
+
+
+def test_a_partly_applied_plan_can_be_finished_after_an_upgrade(extracted):
+    root, _, _ = extracted
+    _complete(root)
+    inv = json.loads((root / "inventory.json").read_text())
+    inv["hellobp_version"] = "2.2.0+0000000000"
+    (root / "inventory.json").write_text(json.dumps(inv))
+    (root / "run").mkdir()
+    (root / "run" / "state.json").write_text(json.dumps({"steps": {"x": {"status": "done"}}}))
+    result = check.check(root)
+    assert result["ok"], result["errors"]
+    assert any("partly applied live" in w for w in result["warnings"])
+
+
+def test_every_redirect_needs_its_query_string_setting():
+    bare = {"id": "p1", "service": "cdn", "action": "CreateServiceTemplate", "body": {"RedirectionRewrite": {
+        "RedirectionRule": [{"RedirectionAction": {"SourcePath": "/old", "TargetPath": "/new"}}]}}}
+    assert check.redirect_problems([bare]) and "TargetQueryComponents" in check.redirect_problems([bare])[0]
+    bare["body"]["RedirectionRewrite"]["RedirectionRule"][0]["RedirectionAction"]["TargetQueryComponents"] = {
+        "Action": "exclude", "Value": "*"}
+    assert check.redirect_problems([bare]) == []

@@ -29,8 +29,12 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import ipaddress
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -48,6 +52,19 @@ WHOLE = re.compile(r"^\{\{\s*([^{}]+?)\s*\}\}$")
 # ambiguous failure: a Create that timed out may have succeeded.
 RETRY_CODES = re.compile(r"(?i)internal|unavailable|throttl|limitexceeded|toomany|timeout|busy")
 READ_RETRIES = 3
+# A read about something a step just created can briefly answer "not found"
+# (BytePlus is eventually consistent): ask again for about two minutes.
+NOT_FOUND = re.compile(r"(?i)not ?found|not ?exist|does ?n[o']?t exist|no such|未找到|不存在")
+FRESH_READ_RETRIES = 6
+# Writes that are safe to send twice: the second one changes nothing. Only
+# these are retried after a temporary error; a Create could make two.
+IDEMPOTENT_WRITE = re.compile(r"^(Update|Lock|Set|Enable|Disable|Bind|Modify|Switch)|ByBytePlusCDN$")
+WRITE_RETRIES = 2
+WRITE_RETRY_WAIT_S = 30
+# Actions that need every CDN domain they name to have finished deploying.
+AWAIT_DEPLOYED_ACTIONS = {"CreateVolcWafServicesByBytePlusCDN"}
+DEPLOY_WAIT_S = 900
+DEPLOY_POLL_S = 20
 
 DONE, FAILED, SKIPPED, PREVIEWED = "done", "failed", "skipped", "previewed"
 
@@ -149,11 +166,13 @@ BUILTINS = {"zone", "zone_id"}
 
 
 def references(step: dict) -> set:
-    """Ids of the earlier steps this step's placeholders read from. A
-    readback or repair may also read the step's own result (the id it just
-    created); that is not a dependency."""
-    text = json.dumps({k: v for k, v in step.items() if k not in ("id", "what")})
-    return {m.group(1).split(".", 1)[0] for m in PLACEHOLDER.finditer(text)} - {"sent", str(step.get("id"))}
+    """Ids of the earlier steps this step depends on: those its placeholders
+    read from, plus any listed in "after". A readback or repair may also read
+    the step's own result (the id it just created); that is not a dependency."""
+    text = json.dumps({k: v for k, v in step.items() if k not in ("id", "what", "after")})
+    refs = {m.group(1).split(".", 1)[0] for m in PLACEHOLDER.finditer(text)}
+    refs |= {str(a) for a in (step.get("after") or []) if isinstance(a, (str, int))}
+    return refs - {"sent", str(step.get("id"))}
 
 
 def plan_digest(plan: dict) -> str:
@@ -234,6 +253,33 @@ def _empty(value) -> bool:
     return value is None or value == "" or value == [] or value == {}
 
 
+def _as_network(value):
+    """An IP address or CIDR as a network, so 192.0.2.1 and 192.0.2.1/32 compare equal."""
+    if not isinstance(value, str) or not 2 < len(value) < 50 or not any(c in value for c in ".:"):
+        return None
+    try:
+        return ipaddress.ip_network(value.strip(), strict=False)
+    except ValueError:
+        return None
+
+
+def stored_form(sent, got):
+    """BytePlus sometimes stores what it was sent in another shape that means
+    the same thing. Rewrite ``got`` into the shape that was sent where the two
+    are equivalent, so a readback doesn't report a difference that isn't one.
+
+    * WAF access rules: a one-entry ``IpList`` (``IpAddType`` 3) is stored as
+      ``IpAddType`` 1 with the address in ``ClientIp`` — a single IP, not all IPs.
+    """
+    if isinstance(sent, dict) and isinstance(got, dict):
+        ips = sent.get("IpList")
+        if (str(sent.get("IpAddType")) == "3" and isinstance(ips, list) and len(ips) == 1
+                and str(got.get("IpAddType")) == "1" and isinstance(got.get("ClientIp"), str)
+                and _as_network(got["ClientIp"]) is not None and not got.get("IpList")):
+            got = {**got, "IpAddType": sent["IpAddType"], "IpList": [got["ClientIp"]]}
+    return got
+
+
 def mismatches(sent, got, *, ignore=(), path="") -> list:
     """Where ``got`` fails to contain ``sent``. BytePlus adds defaults and
     reorders lists on readback, so this is containment, not equality: every
@@ -267,6 +313,9 @@ def mismatches(sent, got, *, ignore=(), path="") -> list:
                 pool.pop(hit)
         return out
     if sent == got or str(sent) == str(got):
+        return []
+    net = _as_network(sent)
+    if net is not None and net == _as_network(got):
         return []
     if isinstance(sent, bool) or isinstance(got, bool):
         if str(sent).lower() == str(got).lower():
@@ -325,8 +374,10 @@ class Runner:
     """Runs a loaded plan against the guarded BytePlus and Cloudflare clients."""
 
     def __init__(self, root: Path, plan: dict, *, bp_client, cf_client=None, live: bool = False,
-                 log=None, sleep=time.sleep, now=time.time, bp_for_region=None):
+                 log=None, sleep=time.sleep, now=time.time, bp_for_region=None, notify=None):
         self.root = root
+        # notify(title, message): desktop notifications on a live run (None = off).
+        self.notify = notify
         self.plan = plan
         self.bp = bp_client
         # WAF signs with its own region (byteplus-global); a step names it.
@@ -417,8 +468,9 @@ class Runner:
             self._regional[region] = self.bp_for_region(region)
         return self._regional[region]
 
-    def _bp_call(self, holder: dict, body: dict, *, read: bool) -> dict:
+    def _bp_call(self, holder: dict, body: dict, *, read: bool, fresh: bool = False) -> dict:
         attempts = READ_RETRIES if read else 0
+        missing = FRESH_READ_RETRIES if (read and fresh and self.live) else 0
         query, _ = self.resolve(holder.get("query")) if holder.get("query") else (None, None)
         client = self._client_for(holder)
         while True:
@@ -427,9 +479,18 @@ class Runner:
                                        query=query, method=holder.get("http_method"))
                 return response.to_dict()
             except BytePlusError as exc:
-                if attempts > 0 and RETRY_CODES.search(f"{exc.code} {exc}"):
+                text = f"{exc.code} {exc}"
+                if attempts > 0 and RETRY_CODES.search(text):
                     attempts -= 1
                     self.sleep(5 * (READ_RETRIES - attempts))
+                    continue
+                if missing > 0 and NOT_FOUND.search(text):
+                    # Reading something an earlier step just created: it can
+                    # take a moment to become visible.
+                    missing -= 1
+                    wait = 5 * (FRESH_READ_RETRIES - missing)
+                    self.log(f"      not visible yet ({exc.code or 'not found'}); asking again in {wait}s")
+                    self.sleep(wait)
                     continue
                 raise
 
@@ -441,9 +502,59 @@ class Runner:
     def _send(self, step: dict, body):
         kind = step.get("kind", "byteplus")
         if kind == "byteplus":
-            return self._bp_call(step, body, read=not is_write_step(step))
+            return self._bp_call(step, body, read=not is_write_step(step),
+                                 fresh=bool(references(step) - BUILTINS))
         path, _ = self.resolve(step["path"])
         return self._cf_call(step["method"], path, body)
+
+    def _send_retrying(self, step: dict, body):
+        """Send, retrying a temporary BytePlus error only for writes that are
+        safe to repeat (updates, locks, WAF onboarding) — never a Create."""
+        tries = WRITE_RETRIES if (self.live and step.get("kind", "byteplus") == "byteplus"
+                                  and is_write_step(step)
+                                  and IDEMPOTENT_WRITE.search(str(step.get("action", "")))) else 0
+        while True:
+            try:
+                return self._send(step, body)
+            except BytePlusError as exc:
+                if tries > 0 and RETRY_CODES.search(f"{exc.code} {exc}"):
+                    tries -= 1
+                    self.log(f"      {exc.code or 'error'}: likely temporary; trying again in {WRITE_RETRY_WAIT_S}s")
+                    self.sleep(WRITE_RETRY_WAIT_S)
+                    continue
+                raise
+
+    def _await_deployed(self, step: dict, body) -> None:
+        """Before an action that needs its CDN domains deployed (WAF
+        onboarding), wait until BytePlus reports each one fully deployed."""
+        if not self.live or not isinstance(body, dict):
+            return
+        if not step.get("await_deployed") and step.get("action") not in AWAIT_DEPLOYED_ACTIONS:
+            return
+        names = body.get("Domains") if isinstance(body.get("Domains"), list) else [body.get("Domain")]
+        want = {str(d).lower() for d in names or [] if d}
+        if not want:
+            return
+        from .client import list_all
+        started = self.now()
+        while True:
+            try:
+                items = list_all(self.bp, "cdn", "ListCdnDomains").get("items") or []
+            except Exception as exc:  # status is a courtesy: never block the run on it
+                self.log(f"      couldn't read CDN deploy status ({str(exc)[:80]}); going ahead")
+                return
+            pending = sorted(str(d.get("Domain")) for d in items
+                             if str(d.get("Domain", "")).lower() in want
+                             and (d.get("ConfigStatus") not in (None, "", "FullDeployed")
+                                  or str(d.get("Status", "")).lower() in ("configuring", "deploying")))
+            if not pending:
+                return
+            if self.now() - started >= DEPLOY_WAIT_S:
+                self.log(f"      still deploying after {DEPLOY_WAIT_S}s: {', '.join(pending)}; going ahead")
+                return
+            self.log(f"      waiting for {len(pending)} domain(s) to finish deploying: {', '.join(pending[:4])}"
+                     + ("…" if len(pending) > 4 else ""))
+            self.sleep(DEPLOY_POLL_S)
 
     # one step
 
@@ -466,7 +577,8 @@ class Runner:
                 # A read whose inputs come from earlier writes can only run live.
                 record.update(status=PREVIEWED, note="runs with --live, once the steps it reads from exist")
                 return record
-        envelope = self._send(step, body)
+        self._await_deployed(step, body)
+        envelope = self._send_retrying(step, body)
         self._store(sid, envelope)
         if envelope.get("dry_run"):
             record.update(status=PREVIEWED)
@@ -478,7 +590,7 @@ class Runner:
 
     def _readback(self, spec: dict):
         body, _ = self.resolve(spec.get("body") or {})
-        got = self._bp_call(spec, body, read=True)["response"] or {}
+        got = self._bp_call(spec, body, read=True, fresh=True)["response"] or {}
         # Paths in "select" and "at" are relative to Result, where BytePlus
         # puts every answer.
         got = got.get("Result", got) if isinstance(got, dict) else got
@@ -493,7 +605,7 @@ class Runner:
         expect = sent if spec.get("expect", "sent") == "sent" else self.resolve(spec["expect"])[0]
         ignore = tuple(spec.get("ignore") or ())
         try:
-            diff = mismatches(expect, self._readback(spec), ignore=ignore)
+            diff = mismatches(expect, stored_form(expect, self._readback(spec)), ignore=ignore)
         except Unresolved as exc:
             return {"readback": "unreadable", "readback_error": str(exc)}
         repairs = 0
@@ -504,11 +616,37 @@ class Runner:
             fix_body.update(self.resolve(fix.get("extra") or {})[0])
             self._bp_call(fix, fix_body, read=False)
             self.sleep(float(fix.get("delay_s", 2)))
-            diff = mismatches(expect, self._readback(spec), ignore=ignore)
+            diff = mismatches(expect, stored_form(expect, self._readback(spec)), ignore=ignore)
         if not diff:
             return {"readback": "repaired" if repairs else "match", "repairs": repairs}
         return {"status": FAILED, "readback": "mismatch", "repairs": repairs,
                 "error": "stored differently from what was sent: " + "; ".join(diff[:5])}
+
+    def readback_diff(self, step: dict) -> list:
+        """Read the object a done step made and list how it differs from what
+        was sent. Raises Unresolved or BytePlusError if it can't be read."""
+        sent, _ = self.resolve(step.get("body") or {})
+        spec = step["readback"]
+        expect = sent if spec.get("expect", "sent") == "sent" else self.resolve(spec["expect"])[0]
+        return mismatches(expect, stored_form(expect, self._readback(spec)),
+                          ignore=tuple(spec.get("ignore") or ()))
+
+    def _recheck(self, step: dict, prior: dict) -> dict:
+        """A step whose change was made but read back differently: read it
+        again instead of sending it again (a second Create would duplicate)."""
+        record = dict(prior)
+        record["at"] = int(self.now())
+        try:
+            diff = self.readback_diff(step)
+        except (Unresolved, BytePlusError) as exc:
+            record.update(error=f"made, but it can't be read back: {str(exc).splitlines()[0]}")
+            return record
+        if diff:
+            record.update(error="stored differently from what was sent: " + "; ".join(diff[:5]))
+            return record
+        record.update(status=DONE, readback="match", rechecked=True)
+        record.pop("error", None)
+        return record
 
     def _wait(self, step: dict, record: dict) -> dict:
         if not self.live:
@@ -565,6 +703,13 @@ class Runner:
                 broken.add(sid)
                 continue
             needs = references(step) - BUILTINS
+            if step.get("kind") == "wait":
+                # A wait also depends on every earlier step that builds on what
+                # it waits for (a certificate's validation record): if one of
+                # those failed, waiting can't succeed.
+                for earlier in steps[:n - 1]:
+                    if references(earlier) & (needs | {sid}) - BUILTINS:
+                        needs.add(str(earlier["id"]))
             blocked = sorted(needs & broken)
             if blocked:
                 status[sid] = {"id": sid, "what": step.get("what"), "stage": step.get("stage"),
@@ -574,7 +719,11 @@ class Runner:
                 self._save_state()
                 continue
             try:
-                record = self.run_step(step)
+                if self.live and prior.get("status") == FAILED and prior.get("readback") == "mismatch" \
+                        and step.get("readback"):
+                    record = self._recheck(step, prior)
+                else:
+                    record = self.run_step(step)
             except (BytePlusError, CloudflareError) as exc:
                 record = {"id": sid, "what": step.get("what"), "stage": step.get("stage"), "status": FAILED,
                           "error": str(exc).split("\n")[0], "code": getattr(exc, "code", None),
@@ -585,6 +734,12 @@ class Runner:
             status[sid] = record
             if record["status"] in (FAILED, SKIPPED):
                 broken.add(sid)
+            if self.live and self.notify:
+                if record["status"] == FAILED and not self.state.get("notified_failure"):
+                    self.state["notified_failure"] = True
+                    self._notify(f"step {sid} failed: {str(record.get('error') or '')[:90]}")
+                elif record["status"] == DONE and step.get("kind") == "wait":
+                    self._notify(f"{step.get('what') or sid}: done")
             mark = {DONE: "ok", PREVIEWED: "preview", FAILED: "FAILED", SKIPPED: "SKIPPED"}[record["status"]]
             extra = record.get("error") or (record.get("readback") if record.get("readback") not in (None, "match") else "")
             self.log(f"{n:>4}/{total} {sid:<6} {mark:<8} {step.get('what', '')}" + (f"  — {extra}" if extra else ""))
@@ -592,33 +747,54 @@ class Runner:
             if self.live and step.get("pace_s"):
                 self.sleep(float(step["pace_s"]))
         self.state["finished"] = int(self.now())
+        self.state.pop("notified_failure", None)
         self._save_state()
-        return summarize(self.plan, self.state, live=self.live)
+        result = summarize(self.plan, self.state, live=self.live)
+        if self.live and self.notify:
+            counts = result["counts"]
+            self._notify(f"run finished: {counts.get(DONE, 0)} of {result['steps']} steps done"
+                         + (f", {len(result['problems'])} need attention" if result["problems"] else ""))
+        return result
+
+    def _notify(self, message: str) -> None:
+        try:
+            self.notify(f"HelloBP · {self.plan.get('zone')}", message)
+        except Exception:
+            pass
 
 
 def verify(runner: "Runner") -> dict:
     """Re-run the readback of every done step of the live run, and report any
-    object on BytePlus that no longer matches what was sent. Reads only."""
+    object on BytePlus that no longer matches what was sent. Reads BytePlus
+    only. A step whose change was made but first read back differently is
+    checked too: if it now matches, it is marked done in the run's record
+    (``cleared``) — the only thing verify ever writes, and only locally."""
     steps = runner.state.get("steps") or {}
-    checked, drift, unreadable = 0, [], []
+    checked, drift, unreadable, cleared = 0, [], [], []
     for step in runner.plan["steps"]:
         sid = str(step["id"])
-        if not step.get("readback") or steps.get(sid, {}).get("status") != DONE:
+        record = steps.get(sid, {})
+        made_but_differs = record.get("status") == FAILED and record.get("readback") == "mismatch"
+        if not step.get("readback") or (record.get("status") != DONE and not made_but_differs):
             continue
-        sent, _ = runner.resolve(step.get("body") or {})
-        spec = step["readback"]
-        expect = sent if spec.get("expect", "sent") == "sent" else runner.resolve(spec["expect"])[0]
         try:
-            diff = mismatches(expect, runner._readback(spec), ignore=tuple(spec.get("ignore") or ()))
+            diff = runner.readback_diff(step)
         except (Unresolved, BytePlusError) as exc:
             unreadable.append({"id": sid, "what": step.get("what"), "error": str(exc).split("\n")[0]})
             continue
         checked += 1
         if diff:
             drift.append({"id": sid, "what": step.get("what"), "differences": diff[:5]})
-        runner.log(f"  {sid:<8} {'DRIFT' if diff else 'ok':<6} {step.get('what', '')}")
+        elif made_but_differs:
+            record.update(status=DONE, readback="match", rechecked=True)
+            record.pop("error", None)
+            cleared.append(sid)
+        runner.log(f"  {sid:<8} {'DRIFT' if diff else ('CLEARED' if sid in cleared else 'ok'):<7} "
+                   f"{step.get('what', '')}")
+    if cleared:
+        runner._save_state()
     return {"ok": not drift and not unreadable, "zone": runner.plan.get("zone"), "checked": checked,
-            "drift": drift, "unreadable": unreadable}
+            "drift": drift, "unreadable": unreadable, "cleared": cleared}
 
 
 def _satisfied(value, cond: dict) -> bool:
@@ -636,17 +812,197 @@ def _request_id(envelope: dict):
     return (body.get("ResponseMetadata") or {}).get("RequestId")
 
 
+RETRY_HINT = ("migration_preview, then migration_apply with retry_failed: true "
+              "(CLI: `bpctl migrate apply <dir>`, then the same with `--live --retry-failed`)")
+CF_PERMISSIONS = {"dns_records": "Zone → DNS → Edit", "settings": "Zone → Zone Settings → Edit",
+                  "rulesets": "Zone → Zone WAF → Edit", "pagerules": "Zone → Page Rules → Edit",
+                  "firewall": "Zone → Firewall Services → Edit", "ssl": "Zone → SSL and Certificates → Edit",
+                  "custom_certificates": "Zone → SSL and Certificates → Edit"}
+
+
+def cf_segment(path) -> str:
+    """The resource a Cloudflare zone path acts on: /zones/<id>/dns_records → dns_records."""
+    m = re.search(r"/zones/[^/]+/([A-Za-z_]+)", str(path or ""))
+    return m.group(1) if m else ""
+
+
+def cf_permission_fix(segment: str) -> str:
+    perm = CF_PERMISSIONS.get(segment, f"edit permission for {segment or 'this resource'}")
+    return (f"The Cloudflare token isn't allowed to make this change. In Cloudflare, go to My Profile → "
+            f"API Tokens, edit the token and add {perm} for this zone (the token value stays the same).")
+
+
+def classify(record: dict, step: dict | None = None) -> dict:
+    """What kind of failure this is and what fixes it, in words any agent can
+    pass on: temporary, needs_you, plan_bug, blocked, made_but_differs, unknown."""
+    err, code = str(record.get("error") or ""), str(record.get("code") or "")
+    text = f"{code} {err}"
+    step = step or {}
+    if record.get("status") == SKIPPED:
+        m = re.search(r"depends on step (.+?), which", err)
+        return {"kind": "blocked", "fix": f"Fix step {m.group(1) if m else 'it depends on'} first; this one "
+                                          "runs again on the same retry."}
+    if record.get("readback") == "mismatch":
+        return {"kind": "made_but_differs",
+                "fix": "The change was made, but BytePlus read it back differently. Don't create it again "
+                       "(that would make a second one). Compare the difference with what was meant: if "
+                       "it's the same thing in another form, migration_verify clears it once the "
+                       "read-back matches; otherwise fix it with an Update call."}
+    if step.get("kind") == "cloudflare" or err.lower().startswith("cloudflare"):
+        if re.search(r"(?i)authenticat|10000|9109|unauthori[sz]ed|forbidden|permission|\b403\b", text):
+            return {"kind": "needs_you", "fix": cf_permission_fix(cf_segment(step.get("path") or err))
+                    + f" Then {RETRY_HINT}."}
+    if re.search(r"(?i)resource not defined|not ?found|not ?exist|未找到|不存在", text):
+        return {"kind": "blocked",
+                "fix": "What this step acts on doesn't exist on BytePlus (yet). Usually an earlier step "
+                       "failed (for example a host that isn't in WAF): fix the first failed step, then "
+                       f"{RETRY_HINT}."}
+    if re.search(r"(?i)accessdenied|notauthori[sz]ed|operationdenied|forbidden|whitelist|"
+                 r"not (enabled|activated|opened)|not open", text):
+        rid = record.get("request_id")
+        return {"kind": "needs_you",
+                "fix": "BytePlus refused this for the account: it may need a feature switched on. Ask "
+                       f"BytePlus support{(', quoting request ' + rid) if rid else ''}, then {RETRY_HINT}."}
+    if re.search(r"(?i)invalidparameter|invalid ?param|invalidargument|missingparameter|"
+                 r"missing from an earlier result|validation", text):
+        field = re.search(r"InvalidParameter\.([\w.]+)", text)
+        return {"kind": "plan_bug",
+                "fix": f"BytePlus rejected the request{(' at ' + field.group(1)) if field else ''}. Fix that "
+                       "in the plan (migration_add_to_policy, or migration_add_steps with replace), run "
+                       f"migration_check, then {RETRY_HINT}."}
+    if step.get("kind") == "wait" and err.startswith("still "):
+        return {"kind": "temporary",
+                "fix": "It didn't finish in time. For a certificate, check that its validation record is "
+                       f"in DNS; then {RETRY_HINT}."}
+    if RETRY_CODES.search(text):
+        return {"kind": "temporary", "fix": f"Likely temporary on BytePlus's side. {RETRY_HINT}."}
+    return {"kind": "unknown", "fix": f"Read the error: if it names a field, fix the plan; otherwise {RETRY_HINT}."}
+
+
 def summarize(plan: dict, state: dict, *, live: bool) -> dict:
     steps = state.get("steps", {})
+    by_id = {str(s["id"]): s for s in plan["steps"]}
     counts = {}
     for step in plan["steps"]:
         s = steps.get(str(step["id"]), {}).get("status", "not run")
         counts[s] = counts.get(s, 0) + 1
-    problems = [{k: v for k, v in r.items() if k in ("id", "what", "status", "error", "code", "request_id")}
+    problems = [{**{k: v for k, v in r.items() if k in ("id", "what", "status", "error", "code", "request_id")},
+                 **classify(r, by_id.get(str(r.get("id"))))}
                 for r in steps.values() if r.get("status") in (FAILED, SKIPPED)]
     repaired = [r["id"] for r in steps.values() if r.get("readback") == "repaired"]
     return {"ok": not problems, "live": live, "zone": plan.get("zone"), "steps": len(plan["steps"]),
             "counts": counts, "problems": problems, "repaired": repaired}
+
+
+def notify(title: str, message: str) -> None:
+    """A desktop notification (macOS or Linux); silent where neither exists.
+    HELLOBP_NOTIFY=0 turns it off."""
+    if os.environ.get("HELLOBP_NOTIFY", "1").strip().lower() in ("0", "off", "false", "no"):
+        return
+    try:
+        if sys.platform == "darwin" and shutil.which("osascript"):
+            script = f"display notification {json.dumps(message)} with title {json.dumps(title)}"
+            subprocess.run(["osascript", "-e", script], timeout=5, capture_output=True, check=False)
+        elif shutil.which("notify-send"):
+            subprocess.run(["notify-send", title, message], timeout=5, capture_output=True, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def preflight(plan: dict, *, bp, cf=None, root: Path | None = None) -> dict:
+    """Before approval: what would stop the plan that can be seen now. Reads only.
+
+    * the Cloudflare token can make the plan's Cloudflare changes;
+    * no CDN domain the plan adds is already on BytePlus;
+    * no delivery-policy field the plan sets is switched off for the account;
+    * every WAF step names its region.
+    Steps already done in a live run are left out. Whatever can't be read is a note."""
+    from .client import list_all
+    problems, notes = [], []
+    done = set()
+    if root is not None:
+        try:
+            state = json.loads((root / "run" / "state.json").read_text(encoding="utf-8"))
+            done = {sid for sid, r in (state.get("steps") or {}).items() if r.get("status") == DONE}
+        except (OSError, ValueError):
+            pass
+    pending = [s for s in plan["steps"] if str(s.get("id")) not in done]
+
+    cf_writes = [s for s in pending if s.get("kind") == "cloudflare" and is_write_method(str(s.get("method", "")))]
+    zone_id = (plan.get("cloudflare") or {}).get("zone_id")
+    if cf_writes:
+        perms = None
+        if cf is not None and zone_id:
+            try:
+                result = (cf.call("GET", f"/zones/{zone_id}").to_dict().get("response") or {}).get("result") or {}
+                perms = result.get("permissions")
+            except Exception as exc:
+                notes.append(f"couldn't read the Cloudflare token's permissions ({str(exc)[:80]})")
+        if isinstance(perms, list):
+            seen = set()
+            for s in cf_writes:
+                seg = cf_segment(s.get("path"))
+                if not seg or seg in seen:
+                    continue
+                seen.add(seg)
+                known = any(str(p).startswith(f"#{seg}:") for p in perms)
+                if (known or seg == "dns_records") and f"#{seg}:edit" not in perms:
+                    problems.append({"id": str(s.get("id")), "kind": "needs_you",
+                                     "error": f"the Cloudflare token can't edit {seg}",
+                                     "fix": cf_permission_fix(seg) + " Then preview again."})
+        elif not notes:
+            notes.append("the Cloudflare token's permissions couldn't be confirmed; its first change will show it")
+
+    adds = [s for s in pending if s.get("service") == "cdn" and s.get("action") in ("AddTemplateDomain", "AddCdnDomain")]
+    if adds:
+        try:
+            existing = {str(d.get("Domain", "")).lower()
+                        for d in list_all(bp, "cdn", "ListCdnDomains").get("items") or []}
+            for s in adds:
+                name = str((s.get("body") or {}).get("Domain", "")).lower()
+                if name and name in existing:
+                    problems.append({"id": str(s.get("id")), "kind": "needs_you",
+                                     "error": f"{name} is already on BytePlus, and this run didn't add it",
+                                     "fix": f"If {name} should stay as it is, take it out of the plan "
+                                            "(migration_hold_hosts); if it's left over from an earlier "
+                                            "attempt, remove it on BytePlus first (teardown). Then preview again."})
+        except Exception as exc:
+            notes.append(f"couldn't list the account's CDN domains ({str(exc)[:80]})")
+
+    policies = [s for s in pending if s.get("service") == "cdn"
+                and s.get("action") in ("CreateServiceTemplate", "UpdateServiceTemplate")]
+    if policies:
+        try:
+            result = (bp.call("cdn", "DescribeCdnWhitelist", {}).body or {}).get("Result") or {}
+            flags = {f.get("Name"): f.get("Value") for f in result.get("Whitelist") or [] if isinstance(f, dict)}
+            off = {k for k, v in flags.items() if str(v).strip().lower() in ("false", "0", "off")}
+            def sets(body, name):          # "HTTPS.TlsVersion" → body["HTTPS"]["TlsVersion"]
+                node = body
+                for part in name.split("."):
+                    if not isinstance(node, dict) or part not in node:
+                        return False
+                    node = node[part]
+                return not _empty(node)
+            seen = set()
+            for s in policies:
+                for key in sorted(off):
+                    if sets(s.get("body") or {}, key) and key not in seen:
+                        seen.add(key)
+                        problems.append({"id": str(s.get("id")), "kind": "needs_you",
+                                         "error": f"{key} is switched off for this BytePlus account",
+                                         "fix": f"Ask BytePlus to enable {key} for the account, or take {key} "
+                                                "out of the policy and report that setting as not migrated. "
+                                                "Then preview again."})
+        except Exception as exc:
+            notes.append(f"couldn't read the account's feature flags ({str(exc)[:80]})")
+
+    for s in pending:
+        if s.get("service") == "waf" and not s.get("region"):
+            problems.append({"id": str(s.get("id")), "kind": "plan_bug",
+                             "error": "a WAF step without a region",
+                             "fix": "Add \"region\": \"byteplus-global\" to the step (and its readback), "
+                                    "with migration_add_steps replace. Then preview again."})
+    return {"ok": not problems, "problems": problems, "notes": notes}
 
 
 def preview_summary(plan: dict) -> dict:

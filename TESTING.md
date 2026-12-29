@@ -1084,3 +1084,51 @@ was written. And the check had passed the plan.
 
 On a copy of Doubao's plan: 7 steps removed, 3 shared steps narrowed, 2
 api-only rules marked as staying, nothing left mentioning the host. 273 tests.
+
+## 25. 2.5.5 — self-healing runner, failure fixes, preflight (2026-12-29)
+
+From the first real Doubao Work migration (9 hosts, 88 steps). Every change is
+generic: it keys on the kind of step or error, never on a zone, host or agent.
+
+- **Fresh reads wait.** A read that uses an earlier step's result retries a
+  "not found" for about two minutes (a certificate's validation record read 1 s
+  after ordering returned 3001 "未找到指定的证书").
+- **Waits know what they rely on.** A wait is skipped, not left to time out
+  for an hour, when an earlier step that builds on what it waits for failed;
+  `after: [ids]` names a dependency explicitly (the scaffold sets it on each
+  certificate wait).
+- **Temporary write errors** are retried only for writes that are safe to
+  repeat (Update/Lock/Set/Enable/Disable/Bind/Modify/Switch and WAF
+  onboarding), never a Create.
+- **WAF onboarding waits** until every CDN domain it names is FullDeployed (it
+  returned InternalError when sent while they were deploying).
+- **Read-back equivalence.** A one-entry `IpList` stored as `IpAddType 1` +
+  `ClientIp` is the same rule; an address equals its /32 or /128. A step that
+  was made but read back differently is re-read on retry, never re-sent;
+  `verify` marks it done once it matches (`cleared`).
+- **Failure kinds.** Every failed step in status carries `kind` + `fix`:
+  temporary, needs_you (e.g. "Zone → DNS → Edit"), plan_bug, blocked,
+  made_but_differs.
+- **Preflight in every preview**: Cloudflare token permissions per resource the
+  plan writes, CDN domains already on BytePlus, policy fields whose account
+  flag is off, WAF steps without a region. A live run refuses to start until
+  it's clean.
+- **Check:** every redirect needs `TargetQueryComponents`; a stale extract is
+  a warning, not an error, once the plan is partly applied live (it couldn't be
+  re-extracted or finished otherwise).
+- **Following a run:** `migration_status` `wait_s` (≤45, under Doubao's 60 s
+  tool limit) and a three-line `digest`; desktop notifications from a live run
+  (certificate issued, first failure, finished; `HELLOBP_NOTIFY=0` turns them
+  off); the runner resets SIGTERM/SIGINT so it can be stopped normally.
+- **hold_hosts** recounts the narrowed steps' labels; **setup --connector**
+  prints copy-paste prompts.
+
+Real-data checks (read-only, on copies of Doubao's folder, no writes — audit
+log unchanged at 1605 lines):
+
+- `migrate check` on the partly applied plan from 2.5.4: ok, with the new warning.
+- `migrate verify`: 39 read back, **w-health and w-allow cleared**, no drift →
+  88/88 done.
+- Preview of the same plan with no run record: the preflight named all 9 hosts
+  as already on BytePlus, each with its fix; token permissions and feature
+  flags passed. 288 tests.

@@ -366,7 +366,7 @@ def build(root: Path, inv: dict, zone: str, settings: dict, units: list) -> dict
                       "kind": "wait", "poll": {"service": "certificate", "action": "CertificateGetInstance",
                                                "query": {"instance_id": f"{{{{{cid}.Result}}}}"}},
                       "until": {"path": "Result.content.0.order_status", "equals": 300},
-                      "timeout_s": 3600, "interval_s": 60})
+                      "after": [f"{cid}-txt"], "timeout_s": 3600, "interval_s": 60})
     for h in hosts:
         if h not in cert_step:
             continue
@@ -668,6 +668,11 @@ def hold_hosts(root: Path, hosts: list, why: str) -> dict:
                         if str(h).strip().lower() not in held]
                 body[key] = ",".join(x.strip() for x in left) if isinstance(body[key], str) else left
                 touched = True
+                if isinstance(step.get("what"), str) and len(names) != len(left):
+                    # "Put the 10 CDN domains behind WAF" → 9
+                    step["what"] = re.sub(rf"\b{len(names)}\b", str(len(left)), step["what"], count=1)
+                    if len(left) == 1:
+                        step["what"] = re.sub(r"\b1 (CDN )?(domain|host)s\b", r"1 \1\2", step["what"])
         if step.get("hosts") and {str(h).lower() for h in step["hosts"]} & held:
             step["hosts"] = [h for h in step["hosts"] if str(h).lower() not in held]
             touched = True

@@ -264,6 +264,29 @@ first live call, and skip (and report) any name that is already there.
   that the encryption policy is missing — the certificate stage needs it.
 - Report every failure with its `error` and `hint` from bpctl's output.
 
+### What the runner does for you, and what each failure means
+
+`bpctl migrate apply` / `migration_apply` already handle the timing problems
+that are no one's fault: a read of something an earlier step just created is
+asked again for about two minutes while it becomes visible (a certificate's
+validation record, for example); a temporary error on a write that is safe to
+repeat (an update, lock or WAF onboarding — never a create) is retried; WAF
+onboarding waits until its CDN domains have finished deploying; a wait is
+skipped, not left to time out, when a step it relies on failed. The preview
+also runs a **preflight** — the Cloudflare token's permissions, domains already
+on BytePlus, features switched off for the account, WAF steps without a region
+— and a live run refuses to start until it is clean.
+
+Every failed or skipped step in `status` comes with a `kind` and a `fix`:
+
+| kind | means | do |
+|---|---|---|
+| `temporary` | BytePlus had a passing problem, or a wait ran out of time | preview, then apply with `retry_failed` |
+| `needs_you` | a permission or account setting only the user can change (a Cloudflare token scope, a BytePlus feature) | tell the user the fix as written, wait, then preview and retry |
+| `plan_bug` | BytePlus rejected a field | fix that field in the plan, check, preview, retry |
+| `blocked` | it follows an earlier failure | fix the first failure; this one runs on the same retry |
+| `made_but_differs` | the change was made but read back differently | **never create it again**; if it means the same thing, `migration_verify` clears it |
+
 ## Always manual
 
 Tell the user these need the console, whatever the zone looks like:

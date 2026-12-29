@@ -273,3 +273,175 @@ def test_report_shows_where_each_item_came_from(tmp_path):
              "cloudflare_refs": ["shop redirect <1>", "min_tls_version"]}]}))
     html = report.to_html(report.merge(*report.load(tmp_path)))
     assert 'class="refs">shop redirect &lt;1&gt;, min_tls_version<' in html
+
+
+# ── 2.5.5: self-healing runner, failure fixes, preflight ────────────────────
+
+class FlakyBP(FakeBP):
+    """FakeBP that fails an action a set number of times first: {action: (code, times)}."""
+
+    def __init__(self, flaky=None, **kw):
+        super().__init__(**kw)
+        self.flaky = dict(flaky or {})
+
+    def call(self, service, action, payload=None, *, query=None, method=None):
+        code, times, *msg = self.flaky.get(action, (None, 0))
+        if times:
+            self.flaky[action] = (code, times - 1, *msg)
+            self.sent.append((action, json.loads(json.dumps(payload or {}))))
+            raise BytePlusError(msg[0] if msg else f"{code}: try later", code=code)
+        return super().call(service, action, payload, query=query, method=method)
+
+
+def _run(tmp_path, steps, bp, *, retry_failed=False, notify=None):
+    write_plan(tmp_path, steps)
+    return migrate.Runner(tmp_path, migrate.load_plan(tmp_path), bp_client=bp, live=True, log=lambda _: None,
+                          sleep=lambda _: None, notify=notify).run(retry_failed=retry_failed)
+
+
+def test_single_ip_stored_as_clientip_reads_back_as_a_match():
+    sent = {"IpAddType": 3, "IpList": ["198.51.100.10/32"], "Url": "/*"}
+    got = {"IpAddType": 1, "ClientIp": "198.51.100.10/32", "IpList": None, "Url": "/*"}
+    assert migrate.mismatches(sent, migrate.stored_form(sent, got)) == []
+    # a different address, or a real "all IPs" rule, still differs
+    assert migrate.mismatches(sent, migrate.stored_form(sent, dict(got, ClientIp="198.51.100.11/32")))
+    assert migrate.mismatches(sent, migrate.stored_form(sent, {"IpAddType": 1, "IpList": None, "Url": "/*"}))
+    # a bare address and its /32 or /128 are the same network
+    assert migrate.mismatches({"IpList": ["192.0.2.1/32", "2001:db8::1/128"]},
+                              {"IpList": ["2001:db8::1", "192.0.2.1"]}) == []
+
+
+def test_a_made_but_differing_step_is_rechecked_never_sent_again(tmp_path):
+    rule = {"id": "w1", "what": "allow one IP", "service": "waf", "action": "CreateAclRule", "region": "r",
+            "body": {"Name": "x", "IpAddType": 3, "IpList": ["198.51.100.10"]},
+            "readback": {"service": "waf", "action": "ListAclRule", "region": "r", "body": {},
+                         "select": {"path": "Rules", "match": {"ID": "{{w1.Result.Id}}"}}}}
+    stored = {"ListAclRule": {"Rules": [{"ID": 101, "Name": "x", "IpAddType": 9, "IpList": None}]}}
+    bp = FakeBP(stored=stored)
+    first = _run(tmp_path, [rule], bp)
+    assert first["problems"][0]["kind"] == "made_but_differs"
+    stored["ListAclRule"]["Rules"][0].update(IpAddType=1, ClientIp="198.51.100.10")
+    again = _run(tmp_path, [rule], bp, retry_failed=True)
+    assert again["ok"] and [a for a, _ in bp.sent].count("CreateAclRule") == 1
+
+
+def test_verify_clears_a_made_but_differing_step_once_it_matches(tmp_path):
+    rule = {"id": "w1", "service": "waf", "action": "CreateAclRule", "body": {"IpAddType": 3, "IpList": ["192.0.2.9"]},
+            "readback": {"service": "waf", "action": "ListAclRule", "body": {},
+                         "select": {"path": "Rules", "match": {"ID": "{{w1.Result.Id}}"}}}}
+    stored = {"ListAclRule": {"Rules": [{"ID": 101, "IpAddType": 9}]}}
+    _run(tmp_path, [rule], FakeBP(stored=stored))
+    stored["ListAclRule"]["Rules"][0].update(IpAddType=1, ClientIp="192.0.2.9/32")
+    runner = migrate.Runner(tmp_path, migrate.load_plan(tmp_path), bp_client=FakeBP(live=False, stored=stored),
+                            live=False, log=lambda _: None)
+    runner.live_results(tmp_path / "run")
+    out = migrate.verify(runner)
+    assert out["ok"] and out["cleared"] == ["w1"]
+    assert json.loads((tmp_path / "run" / "state.json").read_text())["steps"]["w1"]["status"] == "done"
+
+
+def test_a_read_of_something_just_created_waits_for_it_to_appear(tmp_path):
+    order = {"id": "c1", "service": "certificate", "action": "CreateThing", "body": {}}
+    dcv = {"id": "c1-dcv", "service": "certificate", "action": "CertificateGetDcvParam",
+           "query": {"instance_id": "{{c1.Result.Id}}"}}
+    bp = FlakyBP(flaky={"CertificateGetDcvParam": ("3001", 2, "未找到指定的证书")})
+    out = _run(tmp_path, [order, dcv], bp)
+    assert out["ok"], out
+    assert [a for a, _ in bp.sent].count("CertificateGetDcvParam") == 3
+    # a read about nothing fresh still fails fast on "not found"
+    bp2 = FlakyBP(flaky={"DescribeThing": ("NotFound", 1, "resource not found")})
+    out2 = _run(tmp_path / "b", [{"id": "r", "service": "cdn", "action": "DescribeThing", "body": {}}], bp2)
+    assert not out2["ok"]
+
+
+def test_only_writes_safe_to_repeat_are_retried_after_a_temporary_error(tmp_path):
+    lock = {"id": "l", "service": "cdn", "action": "LockTemplate", "body": {"TemplateId": "t"}}
+    bp = FlakyBP(flaky={"LockTemplate": ("InternalError", 1)})
+    assert _run(tmp_path, [lock], bp)["ok"]
+    create = {"id": "c", "service": "cdn", "action": "CreateServiceTemplate", "body": {}}
+    bp2 = FlakyBP(flaky={"CreateServiceTemplate": ("InternalError", 1)})
+    out = _run(tmp_path / "b", [create], bp2)
+    assert not out["ok"] and [a for a, _ in bp2.sent].count("CreateServiceTemplate") == 1
+    assert out["problems"][0]["kind"] == "temporary"
+
+
+def test_waf_onboarding_waits_for_its_domains_to_finish_deploying(tmp_path):
+    states = iter([[{"Domain": "a.example.com", "ConfigStatus": "Deploying"}],
+                   [{"Domain": "a.example.com", "ConfigStatus": "FullDeployed", "Status": "online"}]])
+    bp = FakeBP()
+    real = bp.call
+
+    def call(service, action, payload=None, **kw):
+        if action == "ListCdnDomains":
+            data = next(states)
+            return Response(ok=True, action=action, service=service, status=200,
+                            body={"Result": {"Data": data, "Total": len(data)}})
+        return real(service, action, payload, **kw)
+    bp.call = call
+    onboard = {"id": "waf-on", "service": "waf", "action": "CreateVolcWafServicesByBytePlusCDN", "region": "r",
+               "body": {"Domains": ["a.example.com"]}}
+    write_plan(tmp_path, [onboard])
+    logs = []
+    out = migrate.Runner(tmp_path, migrate.load_plan(tmp_path), bp_client=bp, live=True, log=logs.append,
+                         sleep=lambda _: None).run()
+    assert out["ok"] and any("finish deploying" in line for line in logs)
+
+
+def test_a_wait_is_skipped_when_a_step_it_relies_on_failed(tmp_path):
+    order = {"id": "c1", "service": "certificate", "action": "CreateThing", "body": {}}
+    publish = {"id": "c1-txt", "service": "cdn", "action": "UpdateThing", "body": {"Id": "{{c1.Result.Id}}"}}
+    wait = {"id": "c1-wait", "kind": "wait", "poll": {"service": "certificate", "action": "CertificateGetInstance",
+                                                      "query": {"instance_id": "{{c1.Result.Id}}"}},
+            "until": {"path": "Result.ok", "equals": True}}
+    bp = FakeBP(fail={"UpdateThing": "InvalidParameter.Value"})
+    out = _run(tmp_path, [order, publish, wait], bp)
+    assert "CertificateGetInstance" not in [a for a, _ in bp.sent]
+    kinds = {p["id"]: p["kind"] for p in out["problems"]}
+    assert kinds == {"c1-txt": "plan_bug", "c1-wait": "blocked"}
+    # "after" names a dependency explicitly, too
+    assert "x" in migrate.references({"id": "y", "after": ["x"]})
+
+
+def test_every_failure_kind_comes_with_a_fix():
+    cases = {
+        "temporary": {"status": "failed", "error": "InternalError: Internal service error.", "code": "InternalError"},
+        "needs_you": {"status": "failed", "error": "cloudflare: POST /zones/z/dns_records failed — Authentication error (code 10000)"},
+        "plan_bug": {"status": "failed", "error": "InvalidParameter.RedirectionRewrite.X.Empty: bad"},
+        "blocked": {"status": "failed", "error": "Auth Invalid: Invalid Parameter. unauthorized access or resource not defined"},
+        "made_but_differs": {"status": "failed", "readback": "mismatch", "error": "stored differently"},
+    }
+    for kind, record in cases.items():
+        out = migrate.classify(record, {"kind": "cloudflare", "path": "/zones/z/dns_records"} if kind == "needs_you" else {})
+        assert out["kind"] == kind and out["fix"], (kind, out)
+    assert "DNS → Edit" in migrate.classify(cases["needs_you"], {"kind": "cloudflare", "path": "/zones/z/dns_records"})["fix"]
+
+
+def test_preflight_names_what_would_stop_the_run(tmp_path):
+    class CF:
+        def call(self, method, path, body=None):
+            return Response(ok=True, action=path, service="cloudflare", status=200,
+                            body={"result": {"permissions": ["#dns_records:read", "#zone:read"]}})
+    steps = [{"id": "txt", "kind": "cloudflare", "method": "POST", "path": "/zones/{{zone_id}}/dns_records", "body": {}},
+             {"id": "d1", "service": "cdn", "action": "AddTemplateDomain", "body": {"Domain": "old.example.com"}},
+             {"id": "p1", "service": "cdn", "action": "CreateServiceTemplate",
+              "body": {"OriginRewrite": {"Switch": True}, "HTTPS": {"HTTP2": True}}},
+             {"id": "w1", "service": "waf", "action": "CreateAclRule", "body": {}}]
+    write_plan(tmp_path, steps)
+    stored = {"ListCdnDomains": {"Data": [{"Domain": "old.example.com"}], "Total": 1},
+              "DescribeCdnWhitelist": {"Whitelist": [{"Name": "OriginRewrite", "Value": False},
+                                                     {"Name": "HTTPS.HTTP2", "Value": True},
+                                                     {"Name": "HTTPS.TlsVersion", "Value": False},
+                                                     {"Name": "Cache", "Value": True}]}}
+    out = migrate.preflight(migrate.load_plan(tmp_path), bp=FakeBP(live=False, stored=stored), cf=CF(), root=tmp_path)
+    found = {p["id"]: p["kind"] for p in out["problems"]}
+    assert found == {"txt": "needs_you", "d1": "needs_you", "p1": "needs_you", "w1": "plan_bug"}, out
+    assert all(p["fix"] for p in out["problems"])
+
+
+def test_a_live_run_notifies_on_first_failure_and_at_the_end(tmp_path):
+    seen = []
+    bp = FakeBP(fail={"UpdateA": "InvalidParameter.X", "UpdateB": "InvalidParameter.Y"})
+    _run(tmp_path, [{"id": "a", "service": "cdn", "action": "UpdateA", "body": {}},
+                    {"id": "b", "service": "cdn", "action": "UpdateB", "body": {}}], bp,
+         notify=lambda title, msg: seen.append(msg))
+    assert len(seen) == 2 and "step a failed" in seen[0] and "run finished" in seen[1]

@@ -73,7 +73,10 @@ API is unavailable means there are none to read there — note it and carry on.
 | `ip.src … or <another field>` | skip — each part needs its own rule; report it |
 
 Normalise every value to CIDR: a single IPv4 address becomes `/32`, a single
-IPv6 address `/128`. Drop duplicates. **The same value in both Block and Allow
+IPv6 address `/128`. Drop duplicates. A rule sent with `IpAddType: 3` and a
+**one-entry** `IpList` is stored as `IpAddType: 1` with the address in
+`ClientIp` and `IpList: null` — still that one IP, not all IPs. The runner's
+read-back treats the two forms as the same; don't re-create such a rule. **The same value in both Block and Allow
 is a conflict** — Block wins (an approximation never widens access); report
 the conflict in `report.json`.
 

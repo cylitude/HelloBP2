@@ -498,6 +498,35 @@ def held_host_problems(items: list, units: list, steps: list) -> list:
     return problems
 
 
+def applied_live(root: Path) -> bool:
+    """Whether any step of this folder's plan has been applied live."""
+    try:
+        state = json.loads((root / "run" / "state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return any(r.get("status") == "done" for r in (state.get("steps") or {}).values())
+
+
+def redirect_problems(steps: list) -> list:
+    """BytePlus refuses a policy redirect without TargetQueryComponents
+    (InvalidParameter…TargetQueryComponents.Empty), whatever Cloudflare did with
+    the query string — so catch it before anything is sent."""
+    problems = []
+    for step in steps:
+        body = step.get("body") if isinstance(step.get("body"), dict) else {}
+        rules = (body.get("RedirectionRewrite") or {}).get("RedirectionRule") if isinstance(
+            body.get("RedirectionRewrite"), dict) else None
+        for i, rule in enumerate(rules or []):
+            action = rule.get("RedirectionAction") if isinstance(rule, dict) else None
+            if isinstance(action, dict) and not action.get("TargetQueryComponents"):
+                problems.append(
+                    f"step {step.get('id')}: redirect {action.get('SourcePath') or i} has no "
+                    "TargetQueryComponents — BytePlus requires it on every redirect: "
+                    '{"Action": "include", "Value": "*"} when Cloudflare preserves the query string, '
+                    '{"Action": "exclude", "Value": "*"} when it doesn\'t')
+    return problems
+
+
 def stale_plan(root: Path) -> list:
     """A plan that is not from this extract by this HelloBP, as errors to fix.
 
@@ -538,7 +567,15 @@ def check(root: Path, *, catalog=None) -> dict:
         return {"ok": False, "errors": [str(exc)], "warnings": [], "coverage": None}
     steps = {s.get("id"): s for s in plan["steps"]}
     have_inventory = (root / "inventory.json").is_file()
-    errors += stale_plan(root) if have_inventory else []
+    stale = stale_plan(root) if have_inventory else []
+    if stale and applied_live(root):
+        # Extract refuses a folder with a live run, so an error here would
+        # leave a half-applied migration with no way to finish.
+        warnings += [s.split(": extract again")[0] + ". This plan is already partly applied live, so finish "
+                     "it as it is (re-extracting would separate it from its run)" for s in stale]
+    else:
+        errors += stale
+    errors += redirect_problems(plan["steps"])
 
     report_path = root / "plan" / "report.json"
     try:

@@ -261,8 +261,11 @@ For an auto redirect, split the target URL into protocol, host and path:
 Collected into `RedirectionRewrite: {"Switch": true, "RedirectionRule": [ … ]}`.
 `RedirectCode` is a string — keep Cloudflare's code (301, 302, 303, 307, 308),
 never round it to 301. Use `"TargetProtocol": "followclient"` when the
-Cloudflare target has no scheme. Include `TargetQueryComponents` only when the
-Cloudflare rule preserves the query string (`preserve_query_string: true`).
+Cloudflare target has no scheme. **Every redirect needs `TargetQueryComponents`**
+— BytePlus refuses one without it (`…TargetQueryComponents.Empty`), and
+`migration_check` does too: `{"Action": "include", "Value": "*"}` when the
+Cloudflare rule preserves the query string (`preserve_query_string: true`),
+`{"Action": "exclude", "Value": "*"}` when it doesn't.
 
 ### URI rewrites
 

@@ -32,7 +32,7 @@ Otherwise call the script directly — it needs no installation:
 python3 <repo>/skills/hellobp2/scripts/bpctl.py --version
 ```
 
-Expected: `bpctl 2.5.4`. Resolve the path once and reuse it; your working
+Expected: `bpctl 2.5.5`. Resolve the path once and reuse it; your working
 directory is usually the user's project, not this repo.
 
 ## Credentials
@@ -304,6 +304,11 @@ answer:
 8. On yes, one command: the same `bpctl migrate apply … --live`. It runs the
    whole plan with readbacks and resumes if interrupted; it writes the final
    report itself. Later, `bpctl migrate verify migration/<zone>` checks for drift.
+9. If anything failed: `bpctl migrate status migration/<zone>` gives each
+   failed step a `kind` and a `fix` (temporary, needs_you, plan_bug, blocked,
+   made_but_differs). Do what the fix says, preview again, ask again, then
+   `--live --retry-failed`. Never re-create a `made_but_differs` step: run
+   `verify`, which marks it done when what's stored means the same thing.
 
 Never send a migration's writes one by one with `bpctl call --live`: they
 belong in the plan. For an assessment, stop after step 6.

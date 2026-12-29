@@ -534,6 +534,14 @@ def _bp_actions(env):
     return actions
 
 
+READ_PREFIXES = ("Describe", "List", "Get", "Query", "Check")
+
+
+def _bp_writes(env):
+    """The BytePlus writes sent. A preview may read (its preflight does), never write."""
+    return [a for a in _bp_actions(env) if not a.startswith(READ_PREFIXES)]
+
+
 def test_migration_save_keeps_to_its_folder_and_off_the_runner_files(env, monkeypatch):
     server = _mig_server(env, monkeypatch)
     for path in ("run/state.json", "preview/state.json", "report.html", "report.md"):
@@ -564,7 +572,7 @@ def test_migration_preview_only_connector_never_offers_a_token(env, monkeypatch)
     assert out["ok"] and out["writes_enabled"] is False and "confirm_token" not in out
     refused, _ = _call(server, "migration_apply", zone=ZONE, confirm_token="1.x.y")
     assert refused["refused"] == "preview-only"
-    assert env.sent["bp"] == []
+    assert _bp_writes(env) == []
 
 
 def test_migration_runs_once_on_one_yes_and_only_the_previewed_plan(env, monkeypatch):
@@ -573,11 +581,11 @@ def test_migration_runs_once_on_one_yes_and_only_the_previewed_plan(env, monkeyp
     preview, _ = _call(server, "migration_preview", zone=ZONE)
     assert preview["ok"] and preview["confirm_token"], preview
     assert preview["plan"]["writes"] == 2
-    assert env.sent["bp"] == [], "a preview must send nothing"
+    assert _bp_writes(env) == [], "a preview must write nothing"
 
     started, _ = _call(server, "migration_apply", zone=ZONE, confirm_token=preview["confirm_token"])
     assert started["ok"] and started["started"], started
-    assert _bp_actions(env) == ["CreateServiceTemplate", "LockTemplate"]
+    assert _bp_writes(env) == ["CreateServiceTemplate", "LockTemplate"]
 
     status, _ = _call(server, "migration_status", zone=ZONE)
     assert status["running"] is False and status["counts"] == {"done": 2} and status["finished_ok"]
@@ -608,7 +616,7 @@ def test_migration_token_dies_when_the_plan_changes(env, monkeypatch):
     _save_plan(server, PLAN_STEPS[:1])
     out, _ = _call(server, "migration_apply", zone=ZONE, confirm_token=preview["confirm_token"])
     assert not out["ok"] and "plan changed" in out["error"]
-    assert env.sent["bp"] == []
+    assert _bp_writes(env) == []
 
 
 def test_migration_destructive_plan_needs_the_owner_flag(env, monkeypatch):
@@ -758,3 +766,24 @@ def test_every_listed_tool_can_be_called(env, tmp_path):
                                "params": {"name": tool["name"], "arguments": {}}})
         text = json.dumps(reply)
         assert "nknown tool" not in text, f"{tool['name']} is listed but not dispatched"
+
+
+def test_migration_status_can_wait_and_gives_a_digest(env, monkeypatch):
+    server = _mig_server(env, monkeypatch, allow_live=True)
+    _save_plan(server)
+    preview, _ = _call(server, "migration_preview", zone=ZONE)
+    _call(server, "migration_apply", zone=ZONE, confirm_token=preview["confirm_token"])
+    import time as _t
+    started = _t.time()
+    status, _ = _call(server, "migration_status", zone=ZONE, wait_s=30)
+    assert _t.time() - started < 5, "a finished run must not wait"
+    assert status["digest"][0].startswith("Done: 2 of 2") and status["digest"][-1] == "Next: migration_report"
+
+
+def test_setup_prints_ready_made_prompts_that_stay_on_the_connector():
+    from bpctl.cli import connector_prompts
+    prompts = connector_prompts("hellobp2-x")
+    assert {p["title"] for p in prompts} >= {"Assess a zone (changes nothing)", "Migrate a zone",
+                                             "Resume after a failure", "How is it going?"}
+    assert all("hellobp2-x connector" in p["prompt"] and "<zone>" in p["prompt"]
+               for p in prompts if p["title"] != "Check the connector")
