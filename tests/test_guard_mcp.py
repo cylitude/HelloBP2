@@ -787,3 +787,10 @@ def test_setup_prints_ready_made_prompts_that_stay_on_the_connector():
                                              "Resume after a failure", "How is it going?"}
     assert all("hellobp2-x connector" in p["prompt"] and "<zone>" in p["prompt"]
                for p in prompts if p["title"] != "Check the connector")
+
+
+def test_the_guide_shows_exactly_the_prompts_setup_prints():
+    from bpctl.cli import prompts_markdown
+    guide = (Path(__file__).resolve().parent.parent / "MIGRATION-GUIDE.md").read_text(encoding="utf-8")
+    block = guide.split("<!-- prompts:start", 1)[1].split("\n", 1)[1].split("<!-- prompts:end -->", 1)[0]
+    assert block.strip() == prompts_markdown().strip(), "regenerate the prompts block in MIGRATION-GUIDE.md"

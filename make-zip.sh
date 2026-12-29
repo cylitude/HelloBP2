@@ -13,11 +13,11 @@ OUT="dist/HelloBP2-$VERSION.zip"
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p dist "$STAGE/HelloBP2"
-for item in install.sh AGENTS.md README.md GETTING-STARTED.md CREDENTIALS.md DOUBAO.md \
+for item in install.sh AGENTS.md README.md GETTING-STARTED.md CREDENTIALS.md DOUBAO.md MIGRATION-GUIDE.md \
             .claude-plugin commands hooks skills; do
     cp -R "$item" "$STAGE/HelloBP2/"
 done
-find "$STAGE" \( -name __pycache__ -o -name '*.pyc' -o -name .DS_Store \
+find "$STAGE" \( -name __pycache__ -o -name '*.pyc' -o -name .DS_Store -o -name .pytest_cache \
                  -o -name verified.json -o -name bpctl.json \) -prune -exec rm -rf {} +
 rm -f "$OUT"
 (cd "$STAGE" && zip -qr -X "$OLDPWD/$OUT" HelloBP2)

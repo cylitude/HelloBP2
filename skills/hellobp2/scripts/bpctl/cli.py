@@ -674,33 +674,46 @@ def connector_prompts(server: str) -> list:
     """Copy-paste prompts for any agent with the connector: replace <zone>
     (and <host>, <reason>) and send. They name the tools, so the agent stays on
     the connector and follows the same path every time."""
-    use = f"Use only the {server} connector's tools (no shell, no other skill)."
+    use = f"Use only the {server} connector's tools (no shell, no other skill, no console)."
+    build = ("migration_extract, migration_draft, decide every item from the playbook, migration_check "
+             "until it is clean, then migration_preview")
+    approve = ("Origins stay where they are and DNS stays on Cloudflare: no cutover. Fix anything the "
+               "preview's preflight lists. Show me what it will create, what may be billed (WAF) and any "
+               "DNS validation records it will add, and ask me once before migration_apply. Then follow "
+               "the run with migration_status (wait_s 45), show me its digest as it changes, and finish "
+               "with migration_verify and migration_report.")
     return [
-        {"title": "Check the connector", "prompt": f"{use} Call hellobp_status and tell me what it can do right now."},
+        {"title": "Check the connector",
+         "prompt": f"{use} Call hellobp_status and tell me which BytePlus account and Cloudflare token it "
+                   "uses and whether it may make changes."},
         {"title": "Assess a zone (changes nothing)",
-         "prompt": f"{use} Assess <zone> for a migration to BytePlus: migration_extract, migration_draft, decide "
-                   "every item from the playbook, migration_check until clean, migration_preview, then "
-                   "migration_report — show me the report."},
+         "prompt": f"{use} Start with hellobp_status. Assess <zone> for a migration to BytePlus without "
+                   f"changing anything: {build}, then migration_report. Show me the report."},
         {"title": "Migrate a zone",
-         "prompt": f"{use} Migrate <zone>'s configuration to BytePlus. DNS stays on Cloudflare. Build and check "
-                   "the plan, run migration_preview and fix anything its preflight lists, then show me what it "
-                   "will create and ask me once before migration_apply. Follow the run with migration_status "
-                   "(wait_s 45) and show me the digest as it changes."},
+         "prompt": f"{use} Start with hellobp_status. Migrate <zone>'s configuration to BytePlus: "
+                   f"{build}. {approve}"},
         {"title": "Migrate, keeping a host on Cloudflare",
-         "prompt": f"{use} Migrate <zone>'s configuration to BytePlus, but keep <host> on Cloudflare because "
-                   "<reason> (migration_hold_hosts). Then check, preview, show me the summary and ask me once "
-                   "before migration_apply."},
+         "prompt": f"{use} Start with hellobp_status. Migrate <zone>'s configuration to BytePlus, but keep "
+                   f"<host> on Cloudflare because <reason>: {build}, taking <host> out with "
+                   f"migration_hold_hosts before the check. {approve}"},
         {"title": "How is it going?",
-         "prompt": f"{use} How is the <zone> migration going? Call migration_status with wait_s 45 and show me "
-                   "the digest; for each failed step, tell me its fix in plain words."},
+         "prompt": f"{use} How is the <zone> migration going? Call migration_status with wait_s 45 and show "
+                   "me its digest. For each failed step, tell me its fix in plain words."},
         {"title": "Resume after a failure",
-         "prompt": f"{use} Resume the <zone> migration. For each failed step in migration_status, tell me its "
-                   "fix and do what's yours to do (never re-create a made_but_differs step). Then "
-                   "migration_preview, show me what will run, and after my yes migration_apply with "
-                   "retry_failed: true."},
+         "prompt": f"{use} Resume the <zone> migration. Don't re-extract or redraft. For each failed step in "
+                   "migration_status, tell me its fix in plain words and do the part that's yours; never "
+                   "create a made_but_differs step again (migration_verify clears it if it matches). Then "
+                   "migration_check and migration_preview, show me what will run, and after my yes "
+                   "migration_apply with retry_failed: true."},
         {"title": "Check and report",
-         "prompt": f"{use} Run migration_verify for <zone>, then migration_report, and show me the report."},
+         "prompt": f"{use} Run migration_verify for <zone>, then migration_report. Show me the report and "
+                   "any drift, and keep planned exclusions apart from failures. Don't change anything."},
     ]
+
+
+def prompts_markdown(server: str = "hellobp2-acme") -> str:
+    """The prompts as MIGRATION-GUIDE.md shows them (a test keeps the guide identical)."""
+    return "\n".join(f"**{p['title']}**\n\n```text\n{p['prompt']}\n```\n" for p in connector_prompts(server))
 
 
 def _connector_text(name: str) -> str:

@@ -15,6 +15,31 @@ certificate?", "block these IPs on the WAF".
 /hellobp2:migrate example.com acme
 ```
 
+## Quick start
+
+1. **Install** — in a terminal:
+   ```bash
+   git clone https://github.com/cylitude/HelloBP2.git ~/HelloBP2 && ~/HelloBP2/install.sh
+   ```
+2. **Add the customer's keys** — in your own terminal (they're typed hidden, never into a chat):
+   ```bash
+   bpctl setup acme
+   ```
+   BytePlus Access Key + Secret Key, and a Cloudflare token that can **read the
+   zone and edit its DNS** (for certificate validation). Then check them:
+   `bpctl setup --check acme --zone example.com`.
+3. **Connect the agent.** Claude Code: nothing to do. Doubao Work, Claude
+   Desktop or any MCP app: `bpctl setup --connector acme` prints the connector's
+   fields to paste, and [DOUBAO.md](DOUBAO.md) walks through Doubao's form.
+   Codex, Cursor and other terminal agents: [step 3B](#b--agents-with-a-terminal).
+4. **Migrate** — send the agent the prompts in the
+   **[migration guide](MIGRATION-GUIDE.md#2-the-whole-migration-in-four-messages)**:
+   check, assess, migrate, report. One approval for the whole run; the report
+   shows what moved, what's approximate and what didn't, and why.
+
+New to this? Read **[MIGRATION-GUIDE.md](MIGRATION-GUIDE.md)** first: what to
+prepare, what you'll see, and what to do if a step fails.
+
 ---
 
 ## Who it's for
@@ -307,14 +332,19 @@ arguments: every change comes back as a preview, and a confirmed write still
 needs the operator's yes for that exact request. [DOUBAO.md](DOUBAO.md) has the
 full policy table.
 
-Apps that take skills (Doubao Work, Claude Desktop) also get the procedures:
-upload the two folders `~/HelloBP2/skills/hellobp2` and
-`~/HelloBP2/skills/hellobp2-migrate`.
+No skill upload is needed: the connector gives the agent HelloBP's
+instructions itself. In apps where the agent also has a shell (Doubao Work
+does), lock the account to the connector so changes can only go through it:
+`bpctl setup --lock-cli acme`.
 
 ### 4. Run a migration
 
-The same three requests work in every agent. Claude Code also has them as
-slash commands.
+With a connector (Doubao Work, Claude Desktop, …), use the prompts in the
+**[migration guide](MIGRATION-GUIDE.md#the-connector-prompts)**: they name the
+connector and its tools, which keeps the agent from installing another skill,
+opening the BytePlus console or using a shell. `bpctl setup --connector acme`
+prints them too. Elsewhere, the same requests work in every agent, and Claude
+Code also has them as slash commands.
 
 | Step | Any agent — paste this | Claude Code |
 |---|---|---|
@@ -323,7 +353,8 @@ slash commands.
 | Migrate | *Use HelloBP to migrate example.com to BytePlus with account acme.* | `/hellobp2:migrate example.com acme` |
 
 Both end with `migration/example.com/report.html`: what migrated, what's
-approximate, what didn't and why.
+approximate, what didn't and why. What to check before approving, what a
+failed step means and how to resume: [MIGRATION-GUIDE.md](MIGRATION-GUIDE.md).
 
 ### How live changes are protected
 
@@ -385,6 +416,8 @@ equivalent are reported, never silently dropped.
 
 ## Learn more
 
+- **[MIGRATION-GUIDE.md](MIGRATION-GUIDE.md)**: running a migration, start to finish, and what to do when a step fails
+- **[DOUBAO.md](DOUBAO.md)**: HelloBP in Doubao Work, connector form field by field
 - **[GETTING-STARTED.md](GETTING-STARTED.md)**: the full manual
 - **[CREDENTIALS.md](CREDENTIALS.md)**: working across several customers, and handing credentials to an agent safely
 - **[TESTING.md](TESTING.md)**: how it was tested, live

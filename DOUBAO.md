@@ -11,6 +11,18 @@ The skills tell the agent how a Cloudflare → BytePlus migration is done. The
 connector gives it signed access to BytePlus and Cloudflare, under rules that
 **you** set when you configure it and the agent cannot change.
 
+**The short version** (each step is explained below):
+
+1. In Terminal: `bpctl setup acme` (keys and Cloudflare token, typed hidden),
+   then `bpctl setup --lock-cli acme` (changes only through the connector).
+2. In Terminal: `bpctl setup --connector acme`. It prints every field of
+   Doubao's connector form, filled in for this computer.
+3. Doubao Work → 插件 → + 添加 → 新建自定义连接器: copy each field across, add
+   `--allow-live` for a migration window, save. No skill upload is needed.
+4. In a new task, paste the prompts from
+   [MIGRATION-GUIDE.md](MIGRATION-GUIDE.md#the-connector-prompts), also at the
+   end of the step 2 printout: check, assess, migrate, report.
+
 ---
 
 ## 1. Prerequisites
@@ -252,14 +264,17 @@ grep -a "CONNECTOR_STDIO_EXECUTABLE\|COMMAND_NOT_FOUND\|START_FAILED" ~/Library/
 
 ## 5. Run a migration
 
-With the connector on `--allow-live` and both skills added, in a new task:
+[MIGRATION-GUIDE.md](MIGRATION-GUIDE.md) is the full walk-through: what to
+check first, the prompts, what each step shows and what a failure means. In
+short, with the connector on `--allow-live`, in a new task (新工作任务):
 
-1. **Assess** (creates nothing): *"Use HelloBP to assess `<zone>` for a
-   migration to BytePlus."* The agent reads the zone, writes the plan into
+1. **Check, then assess** (creates nothing): the *Check the connector* and
+   *Assess a zone* prompts. The agent reads the zone, writes the plan into
    `<work-dir>/migration/<zone>/`, previews it and shows the report: what will
    be migrated, what is approximate, and what can't be migrated and why.
-2. **Approve once:** *"Migrate `<zone>` to BytePlus."* The agent shows what
-   the preview says the plan creates and asks for one explicit yes.
+2. **Approve once:** the *Migrate a zone* prompt (or *keeping a host on
+   Cloudflare*). The agent shows what the preview says the plan creates and
+   asks for one explicit yes.
 3. **Watch:** it starts the run and follows it with `migration_status`
    (`wait_s` 45), showing you a three-line digest — done, now, next — as it
    changes. The run also sends desktop notifications: when a certificate is
@@ -286,6 +301,19 @@ Afterwards, set the connector back to preview-only.
 **Ready-made prompts:** `bpctl setup --connector <account>` ends with prompts
 to paste — check, assess, migrate, migrate keeping a host on Cloudflare, how is
 it going, resume, check and report. Replace `<zone>` and send.
+
+### Doubao Work specifics
+
+| If Doubao… | Do |
+|---|---|
+| offers to install a "HelloBP" skill from its store, or opens the BytePlus console | decline, and send the prompt again: it names the connector, which is all it needs |
+| says "restart the HelloBP connector" | HelloBP was updated while the connector ran: 插件 → the connector → off, then on. A migration in progress carries on afterwards |
+| goes quiet during the run | it doesn't report background work by itself: send *How is it going?*, or watch for the desktop notifications |
+| runs `bpctl` in its shell | lock the account (`bpctl setup --lock-cli acme`); shell writes are then refused |
+
+Its log is the place to look when something is unclear:
+`~/Library/Application Support/DoubaoWork/sdk_storage/log/saman_<date>.0.log`
+shows each connector call (`call tool requested … tool_name=…`).
 
 ---
 
