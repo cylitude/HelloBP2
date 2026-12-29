@@ -549,3 +549,26 @@ def test_cli_status_answers_how_is_it_going_like_the_connector(tmp_path, capsys)
     out = json.loads(capsys.readouterr().out)
     assert out["running"] and out["stage"]["elapsed_min"] == 5
     assert out["digest"][0] == "Done: 1 of 2 steps" and "WAF onboarding (part 2 of 3), 5 min in" in out["digest"][1]
+
+
+def test_a_teardown_timeline_says_removing_and_waits_once_for_parallel_stops(tmp_path):
+    hosts = ["a.example.com", "b.example.com", "c.example.com"]
+    steps = [{"id": f"stop-{h}", "stage": "domains", "service": "cdn", "action": "StopCdnDomain", "body": {"Domain": h}}
+             for h in hosts]
+    steps += [{"id": f"off-{h}", "stage": "domains", "kind": "wait",
+               "poll": {"service": "cdn", "action": "DescribeCdnConfig", "body": {"Domain": h}},
+               "until": {"path": "Result.DomainConfig.Status", "equals": "offline"},
+               "interval_s": 15, "timeout_s": 900} for h in hosts]
+    write_plan(tmp_path, steps)
+    t = migrate.timeline(migrate.load_plan(tmp_path))
+    assert [p["phase"] for p in t["parts"]] == ["Removing CDN domains, policies and templates",
+                                                "CDN domains: waiting for BytePlus to finish"]
+    assert t["parts"][1]["hi"] == 900, "three parallel waits count once, not three times"
+
+
+def test_deleting_a_template_retries_while_byteplus_still_shows_it_bound(tmp_path):
+    bp = FlakyBP({"DeleteTemplate": ("InvalidParameter.Template.Bound", 2,
+                                     "InvalidParameter.Template.Bound: The template is bound to the domain name")})
+    out = _run(tmp_path, [{"id": "t1", "service": "cdn", "action": "DeleteTemplate", "body": {"TemplateId": "tpl-x"}}], bp)
+    assert out["counts"] == {"done": 1}
+    assert [a for a, _ in bp.sent].count("DeleteTemplate") == 3

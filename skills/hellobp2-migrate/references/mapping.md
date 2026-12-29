@@ -483,7 +483,8 @@ references from `inventory.account_lists` first.
 |---|---|
 | `ip.src eq 192.0.2.1`, `ip.src in {192.0.2.1 198.51.100.0/24}`, `ip.src in $list` | IP |
 | `ip.geoip.country eq "DE"`, `in {"DE" "FR"}` | geo |
-| `http.user_agent eq "x"` / `contains "x"` | User-Agent (`contains` → `*x*`) |
+| `http.user_agent eq "x"` / `contains "x"` | User-Agent (`contains` → `*x*`), `IgnoreCase: false` |
+| `lower(http.user_agent) eq "x"` / `contains "x"` | User-Agent, `IgnoreCase: true` — a policy has one `IgnoreCase`, so don't mix these with case-sensitive entries on one policy (the mixed ones are **Approximate**) |
 | `http.referer eq "x"` / `contains "x"` | Referer (`contains` → `*x*`) |
 
 Actions: `block` is **deny**. `challenge`, `js_challenge` and
@@ -495,7 +496,7 @@ CDN **deny** (stricter: a challenge becomes a block — say so). `allow` and
 | Bucket | BytePlus |
 |---|---|
 | deny IP | `IpAccessRule: {"Switch": true, "RuleType": "deny", "Ip": […]}` |
-| deny User-Agent | `UaAccessRule: {"Switch": true, "RuleType": "deny", "UserAgent": […], "IgnoreCase": true}` |
+| deny User-Agent | `UaAccessRule: {"Switch": true, "RuleType": "deny", "UserAgent": […], "IgnoreCase": false}` — always send `IgnoreCase`: BytePlus documents no default |
 | deny Referer | `RefererAccessRule: {"Switch": true, "RuleType": "deny", "Referers": […], "AllowEmpty": false}` |
 | **allow / skip** | **not mapped** — see below |
 | deny geo | `AreaAccessRule: {"Switch": true, "RuleType": "deny", "Area": ["RUS", "PRK"]}` — country codes converted below. No WAF needed. (WAF `UpdateAreaBlockRule` is the alternative when the domain is already in WAF) |
@@ -549,7 +550,7 @@ the fields it uses:
 
 | Source | Treatment |
 |---|---|
-| `ua_rules` with `mode: block`, not paused | **auto** — added to every policy's `UaAccessRule` deny list (exact string; these rules are zone-wide) |
+| `ua_rules` with `mode: block`, not paused | **Migrated** — added to every policy's `UaAccessRule` deny list as the exact string, `IgnoreCase: false` (these rules are zone-wide). It is 1:1: Cloudflare matches the whole User-Agent, case-sensitively, with no wildcards, and so does a BytePlus entry without `*`. **Approximate** only if the value contains `*`, which BytePlus reads as a wildcard |
 | `ua_rules` with a challenge mode | **Approximate** — a WAF bot rule per proxied host, `request.header.ua` (`ObjType 6`, `Opretar 2` equals), `Action` `js` or `captcha` (waf.md). Never a CDN deny: that would block visitors Cloudflare only challenged. Needs the domain in WAF |
 | `lockdowns` (Zone Lockdown — URLs open only to listed IPs) | **manual** — WAF: an `Allow` ACL for the IPs plus a `Block` ACL on the same URL. **Never** a CDN allow list: it would lock out every other path |
 

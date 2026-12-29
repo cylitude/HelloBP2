@@ -157,7 +157,7 @@ Everything TLS-related lives inside one `HTTPS` object:
   "ServerSentEvent": {"Switch": true},
   "AreaAccessRule": {"Switch": true, "RuleType": "deny", "Area": ["RUS", "PRK"]},
   "IpAccessRule": {"Switch": true, "RuleType": "deny", "Ip": ["192.0.2.1", "198.51.100.0/24"]},
-  "UaAccessRule": {"Switch": true, "RuleType": "deny", "UserAgent": ["*badbot*"], "IgnoreCase": true},
+  "UaAccessRule": {"Switch": true, "RuleType": "deny", "UserAgent": ["*badbot*"], "IgnoreCase": false},
   "RefererAccessRule": {"Switch": true, "RuleType": "deny", "Referers": ["spam.example.net"], "AllowEmpty": false}
 }
 ```

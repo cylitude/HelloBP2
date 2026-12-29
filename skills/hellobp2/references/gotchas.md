@@ -407,7 +407,10 @@ attached, whatever was sent. Don't report that as a readback difference.
   is refused with a condition). Rules can be limited by `filetype`,
   `directory` or `path`, and take `MinFileSizeKB` / `MaxFileSizeKB`; only one
   rule may be unconditioned.
-- **`UaAccessRule.IgnoreCase: true`** makes User-Agent matching case-insensitive.
+- **`UaAccessRule` matching:** an entry without `*` is the whole User-Agent;
+  `*` at the start or end matches any characters (not in the middle, never
+  `**`). `IgnoreCase: true` is case-insensitive, `false` case-sensitive. The
+  default isn't documented, so always send it: `false` reproduces Cloudflare.
 - **`OriginResponseHeader` is a list** of `{OriginResponseHeaderAction: …}`.
 - **Header actions are `set` and `delete` only** — in the policy and in every
   Rules Engine header action (`append` is in BytePlus's Rules Engine SDK but is
@@ -567,7 +570,12 @@ Edge Functions (`FunctionUnBindDomains` first, then `DeleteFunction`) → WAF bo
 rules (`DeleteAclRule {AclType, ID}`) → IP groups (`DeleteIpGroup {IpGroupIds}`) → WAF
 protection (`DeleteVolcWafService {Host, AccessMode: 6}`) → CDN domains (`StopCdnDomain`,
 wait for `offline`, then `DeleteCdnDomain`) → templates (`DeleteTemplate`, only once
-unbound).
+unbound — a template stays "bound" for a few seconds after its last domain is
+deleted; the runner asks again).
+
+`ListCdnDomains` with a `Domain` filter matches loosely (`shop.example.com` also returns
+`old-shop.example.com`): to wait for one domain's status, read `DescribeCdnConfig {Domain}` →
+`Result.DomainConfig.Status`.
 
 Free certificates ordered through the Certificate Service (`cert-…` ids) **cannot be deleted
 by API**: `DeleteCdnCertificate` refuses them with `DeleteCert.CertId.NotMatchDomain`, and the

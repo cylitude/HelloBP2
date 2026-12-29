@@ -61,6 +61,11 @@ FRESH_READ_RETRIES = 6
 IDEMPOTENT_WRITE = re.compile(r"^(Update|Lock|Set|Enable|Disable|Bind|Modify|Switch)|ByBytePlusCDN$")
 WRITE_RETRIES = 2
 WRITE_RETRY_WAIT_S = 30
+# A template stays "bound" for a few seconds after its last domain is deleted
+# or moved. The refusal means nothing was done, so asking again is safe.
+STILL_BOUND = re.compile(r"(?i)Template\.Bound|is bound to the domain")
+UNBIND_RETRIES = 6
+UNBIND_RETRY_WAIT_S = 15
 # Actions that need every CDN domain they name to have finished deploying.
 AWAIT_DEPLOYED_ACTIONS = {"CreateVolcWafServicesByBytePlusCDN"}
 DEPLOY_WAIT_S = 900
@@ -524,10 +529,17 @@ class Runner:
         tries = WRITE_RETRIES if (self.live and step.get("kind", "byteplus") == "byteplus"
                                   and is_write_step(step)
                                   and IDEMPOTENT_WRITE.search(str(step.get("action", "")))) else 0
+        unbinding = UNBIND_RETRIES if (self.live and step.get("action") == "DeleteTemplate") else 0
         while True:
             try:
                 return self._send(step, body)
             except BytePlusError as exc:
+                if unbinding > 0 and STILL_BOUND.search(f"{exc.code} {exc}"):
+                    unbinding -= 1
+                    self.log(f"      the template is still bound (BytePlus releases it a few seconds after its "
+                             f"domains go); trying again in {UNBIND_RETRY_WAIT_S}s")
+                    self.sleep(UNBIND_RETRY_WAIT_S)
+                    continue
                 if tries > 0 and RETRY_CODES.search(f"{exc.code} {exc}"):
                     tries -= 1
                     self.log(f"      {exc.code or 'error'}: likely temporary; trying again in {WRITE_RETRY_WAIT_S}s")
@@ -1143,8 +1155,22 @@ def _awaits_deploy(step: dict) -> bool:
     return bool(step.get("await_deployed") or step.get("action") in AWAIT_DEPLOYED_ACTIONS)
 
 
+REMOVE_VERBS = ("Delete", "Stop", "Unbind", "Disable", "Remove", "Function" + "UnBind")
+
+
+def _removes(step: dict) -> bool:
+    return str(step.get("action") or "").startswith(REMOVE_VERBS)
+
+
 def _part_name(phase: str, steps: list) -> str:
     """A part's name says what it does, so the same phase twice reads naturally."""
+    writes = [s for s in steps if s.get("kind") != "wait"]
+    if writes and all(_removes(s) for s in writes):
+        return "Removing " + {"CDN setup": "CDN domains, policies and templates", "WAF": "WAF rules and protection",
+                              "Certificates": "certificates"}.get(phase, phase)
+    if steps and all(s.get("kind") == "wait" for s in steps) and \
+            "certificate" not in str((steps[0].get("poll") or {}).get("service") or "").lower():
+        return ("CDN domains" if phase == "CDN setup" else phase) + ": waiting for BytePlus to finish"
     if phase == "Certificates":
         return ("Certificates: waiting to be issued" if all(s.get("kind") == "wait" for s in steps)
                 else "Certificates: ordered, validation records added")
@@ -1177,11 +1203,22 @@ def timeline(plan: dict, state: dict | None = None) -> dict:
         steps = [s for _, s in chunk]
         lo = hi = 0.0
         why: list = []
+        waits_on = {}                        # consecutive waits on one action progress together
         for s in steps:
             a, b, w = step_estimate(s)
+            if s.get("kind") == "wait":
+                poll = s.get("poll") or {}
+                key = f"{poll.get('service')}:{poll.get('action')}"
+                if "certificate" not in key.lower():
+                    pa, pb = waits_on.get(key, (0.0, 0.0))
+                    waits_on[key] = (max(pa, a), max(pb, b))
+                    continue
             lo, hi = lo + a, hi + b
             if w and w not in why:
                 why.append(w)
+        for key, (a, b) in waits_on.items():
+            lo, hi = lo + a, hi + b
+            why.append(f"waits up to {int(b // 60)} minutes for BytePlus to finish (the steps before it run in parallel)")
         items.append({"index": i, "phase": _part_name(chunk[0][0][0], steps), "steps": len(steps),
                       "first": str(steps[0]["id"]), "ids": [str(s["id"]) for s in steps],
                       "lo": int(lo), "hi": int(hi), "usually": fmt_duration(lo, hi), "slow_because": why})

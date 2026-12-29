@@ -43,7 +43,8 @@ PLAYBOOK = {
         "in an IP group: an AddIpGroup step, then the condition ObjType 12, Opretar 23, "
         "ValueString \"{{<that step>.Result.IpGroupId}}\" (HelloBP sends it as a string) — approximate "
         "(topic migrate-waf)" for a in CHALLENGES},
-    ("ua_rules", "block"): "UaAccessRule deny on the hosts' delivery policies — migrated",
+    ("ua_rules", "block"): "UaAccessRule deny on the hosts' delivery policies, IgnoreCase false — migrated "
+                           "(approximate only if the value has a '*')",
     **{("ua_rules", a): "WAF bot rule per host on request.header.ua, Action js or captcha — approximate; "
         "never a CDN deny (topic migrate-mapping, User-Agent blocking)" for a in CHALLENGES},
     ("http_request_dynamic_redirect", None): "RedirectionRewrite on the hosts' policies for an exact path — "

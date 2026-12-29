@@ -338,14 +338,61 @@ def _step_problems(step: dict) -> tuple:
                                       f"(got {value.get('RuleType')!r})")
                     if not value.get(ACCESS_RULES[key]):
                         errors.append(f"step {sid}: {key} has an empty {ACCESS_RULES[key]} list")
+                    if key == "UaAccessRule" and "IgnoreCase" not in value:
+                        errors.append(f"step {sid}: UaAccessRule has no IgnoreCase, and BytePlus documents no "
+                                      "default. Set it: false for Cloudflare User-Agent rules and "
+                                      "http.user_agent conditions (both case-sensitive); true only when every "
+                                      "entry comes from lower(http.user_agent)")
             if key == "HttpForcedRedirect" and isinstance(value, dict) and _truthy(value.get("Switch")):
                 warnings.append(f"step {sid}: HttpForcedRedirect redirects HTTPS to HTTP. Force-HTTPS is "
                                 "HTTPS.ForcedRedirect — check this is meant")
     return errors, warnings
 
 
+def _ua_blocks(root: Path, inv: dict) -> dict:
+    """Cloudflare User Agent Blocking rules that block: {rule id: exact value}."""
+    rules = section(root, inv, "ua_rules") or []
+    return {str(r.get("id")): str((r.get("configuration") or {}).get("value") or "")
+            for r in rules if isinstance(r, dict) and r.get("mode") == "block" and not r.get("paused")
+            and (r.get("configuration") or {}).get("value")}
+
+
+def ua_problems(blocks: dict, items: list, steps: list) -> list:
+    """Cloudflare matches a User Agent Blocking rule exactly and case-sensitively,
+    with no wildcards; BytePlus's UaAccessRule entry without `*` is the whole
+    string, and IgnoreCase false keeps the case. So the rule is an exact 1:1 —
+    unless it was carried case-insensitively, or its value has a `*` that
+    BytePlus would read as a wildcard."""
+    errors = []
+    lists = []                                    # (step id, IgnoreCase, entries)
+    for step in steps:
+        for _, key, value in _walk(step.get("body") or {}):
+            if key == "UaAccessRule" and isinstance(value, dict) and value.get("Switch") is not False:
+                lists.append((step.get("id"), value.get("IgnoreCase"), set(value.get("UserAgent") or [])))
+    for rid, ua in blocks.items():
+        carried = [(sid, ic) for sid, ic, entries in lists if ua in entries]
+        broad = sorted(str(sid) for sid, ic in carried if ic is not False)
+        if broad:
+            errors.append(f"User-Agent rule {rid} ({ua[:60]}): steps {', '.join(broad[:6])} match it with "
+                          "IgnoreCase true, so they also block case variants Cloudflare lets through. "
+                          "Cloudflare matches exactly and case-sensitively: set IgnoreCase false")
+            continue
+        item = next((i for i in items if rid in [str(r) for r in i.get("cloudflare_refs") or []]), None)
+        if not item or not carried:
+            continue
+        if "*" in ua and item.get("status") == "migrated":
+            errors.append(f"User-Agent rule {rid}: its value has a '*', which Cloudflare matches literally and "
+                          "BytePlus reads as a wildcard — report it as approximate, and say so")
+        elif "*" not in ua and item.get("status") == "approximate":
+            errors.append(f"User-Agent rule {rid} ({ua[:60]}) is carried exactly — same string, IgnoreCase "
+                          "false, no wildcard — which is how Cloudflare matches it: report it as migrated")
+    return errors
+
+
 def _is_allow_step(step: dict) -> bool:
-    if step.get("service") != "waf":
+    """A step that creates or changes a WAF allow rule. Deleting one only takes
+    an exception away, so it never widens access."""
+    if step.get("service") != "waf" or str(step.get("action") or "").startswith("Delete"):
         return False
     body = step.get("body") or {}
     return str(body.get("AclType", "")).lower() == "allow" or any(k == "PermitFeature" for _, k, _ in _walk(body))
@@ -650,6 +697,7 @@ def check(root: Path, *, catalog=None) -> dict:
         warnings.append("no inventory.json: coverage was not checked")
     else:
         inv = json.loads((root / "inventory.json").read_text(encoding="utf-8"))
+        errors += ua_problems(_ua_blocks(root, inv), items, list(steps.values()))
         by_id = _settings(root, inv)
         quiet = [s for s in SETTINGS if s in by_id and _truthy(by_id[s])
                  and not any(s in c for c in cited)]

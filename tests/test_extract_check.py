@@ -582,3 +582,42 @@ def test_every_redirect_needs_its_query_string_setting():
     bare["body"]["RedirectionRewrite"]["RedirectionRule"][0]["RedirectionAction"]["TargetQueryComponents"] = {
         "Action": "exclude", "Value": "*"}
     assert check.redirect_problems([bare]) == []
+
+
+# ── User-Agent blocks are exact and case-sensitive on both sides ────────────
+
+def _ua_step(sid, entries, ignore_case):
+    rule = {"Switch": True, "RuleType": "deny", "UserAgent": entries}
+    if ignore_case is not None:
+        rule["IgnoreCase"] = ignore_case
+    return {"id": sid, "service": "cdn", "action": "CreateServiceTemplate", "body": {"UaAccessRule": rule}}
+
+
+def test_a_user_agent_list_must_say_whether_case_matters():
+    from bpctl.check import _step_problems
+    errors, _ = _step_problems(_ua_step("p1", ["Bot/1"], None))
+    assert any("no IgnoreCase" in e for e in errors)
+    assert not _step_problems(_ua_step("p1", ["Bot/1"], False))[0]
+
+
+def test_a_cloudflare_user_agent_block_is_migrated_only_when_carried_exactly():
+    from bpctl.check import ua_problems
+    blocks = {"ua1": "Bot/1", "ua2": "Odd*Bot"}
+    item = lambda ref, status: {"cloudflare_refs": [ref], "status": status}
+    # case-insensitive is broader than Cloudflare
+    e = ua_problems({"ua1": "Bot/1"}, [item("ua1", "approximate")], [_ua_step("p1", ["Bot/1"], True)])
+    assert len(e) == 1 and "IgnoreCase false" in e[0]
+    # exact: must be reported as migrated
+    e = ua_problems({"ua1": "Bot/1"}, [item("ua1", "approximate")], [_ua_step("p1", ["Bot/1"], False)])
+    assert len(e) == 1 and "report it as migrated" in e[0]
+    assert ua_problems({"ua1": "Bot/1"}, [item("ua1", "migrated")], [_ua_step("p1", ["Bot/1"], False)]) == []
+    # a '*' Cloudflare took literally is a wildcard on BytePlus
+    e = ua_problems({"ua2": "Odd*Bot"}, [item("ua2", "migrated")], [_ua_step("p1", ["Odd*Bot"], False)])
+    assert len(e) == 1 and "approximate" in e[0]
+    assert ua_problems(blocks, [item("ua2", "approximate")], [_ua_step("p1", ["Odd*Bot"], False)]) == []
+
+
+def test_deleting_a_waf_allow_rule_is_not_widening_access():
+    from bpctl.check import _is_allow_step
+    assert _is_allow_step({"service": "waf", "action": "CreateAclRule", "body": {"AclType": "Allow"}})
+    assert not _is_allow_step({"service": "waf", "action": "DeleteAclRule", "body": {"AclType": "Allow", "ID": 1}})

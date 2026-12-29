@@ -1178,3 +1178,40 @@ failed); 36 WAF rules ~2 min (~3 s each).
   the same way.
 
 296 tests.
+
+## 28. 2.5.8 — User-Agent blocks are 1:1 (2026-12-29)
+
+The Doubao run reported Cloudflare's User Agent Blocking rule (UA1) as
+approximate: the playbook sent `IgnoreCase: true`, so BytePlus also blocked case
+variants Cloudflare lets through. Sources: Cloudflare matches "the user agent to
+exactly match", with no wildcards (API docs; the custom-rule equivalent is
+`http.user_agent eq`, case-sensitive). BytePlus's entry is the whole string
+unless it starts or ends with `*`, and `IgnoreCase` sets case (Volcengine UA
+黑白名单 page, same product family; BytePlus's own page didn't load; no
+default documented).
+
+- Playbook: `ua_rules` block → `UaAccessRule` deny, exact string,
+  `IgnoreCase: false` → **migrated**; approximate only if the value has a `*`.
+  `lower(http.user_agent)` → `IgnoreCase: true`.
+- Checker: a `UaAccessRule` without `IgnoreCase` is an error; a Cloudflare UA
+  block carried with `IgnoreCase` true is an error; one carried exactly but
+  reported approximate is an error ("report it as migrated").
+- On a copy of the Doubao plan: the checker flagged the 9 policies, then the
+  label; after both fixes the check passed and the grade went 64 → 65 of 69
+  (the 4 left are the host held on Cloudflare).
+
+**Teardown of the Doubao migration** (CLI, one approval, 66 steps from the
+run's own records, every id checked live first): 65 done, 1 failed —
+`DeleteTemplate` a few seconds after its domains were deleted got
+`Template.Bound`; `--retry-failed` finished it. Fixes from it:
+
+- `DeleteTemplate` is retried (15 s, up to 6 times) while BytePlus still shows
+  it bound — the refusal means nothing was done.
+- The checker no longer treats deleting a WAF allow rule as widening access.
+- The time estimate names removal parts "Removing …" and counts consecutive
+  waits on one action once (stopped domains go offline in parallel): the
+  teardown read 4 parts, 2–19 min, instead of 20 parts, 4–139 min.
+- Gotcha: `ListCdnDomains {Domain}` matches loosely; wait on
+  `DescribeCdnConfig` → `Result.DomainConfig.Status`.
+
+301 tests.
