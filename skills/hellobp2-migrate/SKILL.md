@@ -231,7 +231,7 @@ In **migrate** mode, give the user one short summary and ask once:
    and ask the user once more — naming the fixes — before
    `--live --retry-failed`. A stopped or interrupted run resumes with the same
    command; done steps are never sent twice.
-8. Open `report.html` and tell the user, in a few lines: hosts live, approximate,
+8. Open `report.html` and tell the user, in a few lines: hosts configured on BytePlus, approximate,
    not migrated and the main reasons, and what is theirs to do.
 
 ## Reporting

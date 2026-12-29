@@ -1271,6 +1271,12 @@ class Server:
                           note="Nothing was sent. Show the user what this plan will create (plan.by_action, "
                                "plan.writes) and the report's not-migrated items, and ask for one explicit "
                                "yes for the whole plan. Only then call migration_apply with this token.")
+            if result.get("resume"):
+                result["note"] = ("Nothing was sent. This plan already has a live run, so the preview's dry run "
+                                  "covers steps that won't be sent again: show the user resume.summary and "
+                                  "resume.with_retry_failed (will_retry, will_run, writes_by_action) — what the "
+                                  "next run will actually send — and ask for one explicit yes. Then call "
+                                  "migration_apply with this token and retry_failed: true.")
         return result
 
     def tool_migration_apply(self, args):

@@ -1132,3 +1132,20 @@ log unchanged at 1605 lines):
 - Preview of the same plan with no run record: the preflight named all 9 hosts
   as already on BytePlus, each with its fix; token permissions and feature
   flags passed. 288 tests.
+
+## 26. 2.5.6 — what a resume sends, and "configured", not "live" (2026-12-29)
+
+Two suggestions from the Doubao agent's own write-up of the migration.
+
+- **Resume scope.** On a plan that already has a live run, the preview adds
+  `resume`: steps already done (not sent again), failed or skipped steps a
+  retry sends, steps never run, steps only read again (made but read back
+  differently), and the writes by action — decided the same way the runner
+  decides. On a copy of the finished Doubao run: "All 88 steps are already
+  done: a live run would send nothing." With WAF onboarding marked failed: 52
+  kept, 35 to retry (the 7 WAF actions listed), 1 only re-read.
+- **Report wording.** After a run, hosts are "configured", the card says "hosts
+  configured on BytePlus", and the header says traffic hasn't moved until DNS
+  is pointed at BytePlus. "Live run" is gone from the report.
+
+Read-only on copies; audit log unchanged. 291 tests.

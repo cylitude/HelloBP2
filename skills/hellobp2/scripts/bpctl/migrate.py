@@ -1005,6 +1005,69 @@ def preflight(plan: dict, *, bp, cf=None, root: Path | None = None) -> dict:
     return {"ok": not problems, "problems": problems, "notes": notes}
 
 
+def resume_scope(plan: dict, state: dict | None) -> dict | None:
+    """When this plan already has a live run: what the next live run would
+    actually do, step by step, the same way ``Runner.run`` decides it. The
+    preview dry-runs the whole plan, so without this it looks as if everything
+    will be sent again. None when there is no live run yet."""
+    if not state or not state.get("live"):
+        return None
+    records = state.get("steps") or {}
+    status = {sid: r.get("status") for sid, r in records.items()}
+    steps = plan["steps"]
+
+    def scope(retry_failed: bool) -> dict:
+        done, run, retry, recheck, held, by_action = [], [], [], [], [], {}
+        broken = set()
+        for n, step in enumerate(steps):
+            sid = str(step["id"])
+            prior = status.get(sid)
+            needs = references(step) - BUILTINS
+            if step.get("kind") == "wait":
+                for earlier in steps[:n]:
+                    if references(earlier) & (needs | {sid}) - BUILTINS:
+                        needs.add(str(earlier["id"]))
+            if prior == DONE:
+                done.append(sid)
+                continue
+            if prior in (FAILED, SKIPPED) and not retry_failed:
+                broken.add(sid)
+                held.append(sid)
+                continue
+            if needs & broken:
+                broken.add(sid)
+                held.append(sid)
+                continue
+            if prior == FAILED and records[sid].get("readback") == "mismatch" and step.get("readback"):
+                recheck.append(sid)       # read again, never sent again
+                continue
+            (retry if prior in (FAILED, SKIPPED) else run).append(sid)
+            if is_write_step(step):
+                kind = step.get("kind", "byteplus")
+                name = f"{step['service']}:{step['action']}" if kind == "byteplus" \
+                    else f"cloudflare:{str(step.get('method', '')).upper()}"
+                by_action[name] = by_action.get(name, 0) + 1
+        return {"kept_done": len(done), "will_retry": retry, "will_recheck": recheck, "will_run": run,
+                "held_back": held, "writes_by_action": dict(sorted(by_action.items()))}
+
+    plain, with_retry = scope(False), scope(True)
+    failed = [sid for sid, s in status.items() if s in (FAILED, SKIPPED)]
+    if not failed and not plain["will_run"]:
+        text = f"All {plain['kept_done']} steps are already done: a live run would send nothing."
+    else:
+        r = with_retry
+        text = (f"{r['kept_done']} of {len(steps)} steps are already done and won't be sent again. "
+                + (f"With retry_failed, {len(r['will_retry'])} failed or skipped step(s) run again "
+                   f"({', '.join(r['will_retry'][:8])}{'…' if len(r['will_retry']) > 8 else ''})" if r["will_retry"] else "")
+                + (", and " if r["will_retry"] and r["will_run"] else "")
+                + (f"{len(r['will_run'])} step(s) that haven't run yet run for the first time" if r["will_run"] else "")
+                + "." + (f" {len(r['will_recheck'])} step(s) made but read back differently are only read "
+                         f"again ({', '.join(r['will_recheck'][:8])}), never sent again." if r["will_recheck"] else "")
+                + (f" Without retry_failed, {len(plain['held_back'])} step(s) stay held back."
+                         if failed else ""))
+    return {"summary": text, "failed_or_skipped": failed, "with_retry_failed": with_retry, "without": plain}
+
+
 def preview_summary(plan: dict) -> dict:
     """What a plan will do, by service and action — shown before --live."""
     writes, by_action, destructive, waits = 0, {}, [], 0

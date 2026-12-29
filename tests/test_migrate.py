@@ -445,3 +445,36 @@ def test_a_live_run_notifies_on_first_failure_and_at_the_end(tmp_path):
                     {"id": "b", "service": "cdn", "action": "UpdateB", "body": {}}], bp,
          notify=lambda title, msg: seen.append(msg))
     assert len(seen) == 2 and "step a failed" in seen[0] and "run finished" in seen[1]
+
+
+def test_a_resumed_preview_says_what_the_next_run_will_actually_send(tmp_path):
+    steps = [dict(POLICY), dict(LOCK),
+             {"id": "003", "service": "cdn", "action": "UpdateThing", "body": {"Id": "{{002.Result.Id}}"}},
+             {"id": "004", "service": "cdn", "action": "UpdateOther", "body": {}},
+             {"id": "005", "service": "waf", "action": "CreateAclRule", "body": {},
+              "readback": {"service": "waf", "action": "ListAclRule", "body": {}}}]
+    write_plan(tmp_path, steps)
+    plan = migrate.load_plan(tmp_path)
+    assert migrate.resume_scope(plan, None) is None, "no live run yet: nothing to say"
+    state = {"live": True, "steps": {"001": {"status": "done"}, "002": {"status": "failed", "error": "x"},
+                                      "003": {"status": "skipped"},
+                                      "005": {"status": "failed", "readback": "mismatch"}}}
+    out = migrate.resume_scope(plan, state)
+    r = out["with_retry_failed"]
+    assert r["kept_done"] == 1 and r["will_retry"] == ["002", "003"] and r["will_run"] == ["004"]
+    assert r["will_recheck"] == ["005"] and "waf:CreateAclRule" not in r["writes_by_action"]
+    assert out["without"]["held_back"] == ["002", "003", "005"] and out["without"]["will_run"] == ["004"]
+    assert "1 of 5 steps are already done" in out["summary"] and "only read again" in out["summary"]
+    every = {"live": True, "steps": {str(s["id"]): {"status": "done"} for s in steps}}
+    assert "would send nothing" in migrate.resume_scope(plan, every)["summary"]
+
+
+def test_after_a_run_the_report_says_configured_not_live(tmp_path):
+    write_plan(tmp_path, [POLICY], report_items=[{"ref": "a", "feature": "f", "status": "migrated", "steps": ["001"]}],
+               hosts=[{"host": "www.example.com", "steps": ["001"]}])
+    migrate.Runner(tmp_path, migrate.load_plan(tmp_path), bp_client=FakeBP(), live=True,
+                   log=lambda _: None, sleep=lambda _: None).run()
+    out = report.render(tmp_path)
+    md = Path(out["markdown"]).read_text()
+    assert "Traffic hasn't moved" in md and "| configured" in md and "live run" not in md
+    assert "hosts configured on BytePlus" in Path(out["html"]).read_text()

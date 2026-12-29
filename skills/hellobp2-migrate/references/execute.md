@@ -277,6 +277,10 @@ also runs a **preflight** — the Cloudflare token's permissions, domains alread
 on BytePlus, features switched off for the account, WAF steps without a region
 — and a live run refuses to start until it is clean.
 
+On a plan that already has a live run, the preview adds `resume`: what the
+next live run will actually send (`with_retry_failed`: will_retry, will_run,
+will_recheck, writes_by_action). Show the user that, not the whole plan.
+
 Every failed or skipped step in `status` comes with a `kind` and a `fix`:
 
 | kind | means | do |

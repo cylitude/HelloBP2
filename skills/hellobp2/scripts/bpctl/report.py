@@ -26,6 +26,12 @@ from pathlib import Path
 REPORT_FORMAT = "hellobp-report/1"
 
 MIGRATED, APPROX, NOT = "migrated", "approximate", "not_migrated"
+# A host whose every step is done: its configuration is on BytePlus. Not
+# "live": HelloBP never moves traffic, so visitors still reach Cloudflare
+# until DNS is pointed at BytePlus.
+CONFIGURED = "configured"
+AFTER_RUN = ("Configured on BytePlus by the migration run. Traffic hasn't moved: visitors reach "
+             "Cloudflare until DNS is pointed at BytePlus")
 # Not a status the agent writes: not_migrated items with reason
 # "already_there" are counted and shown on their own, since nothing is missing.
 ALREADY = "already_there"
@@ -124,7 +130,7 @@ def merge(report: dict, state: dict | None) -> dict:
             host["errors"] = [f"step {r['id']}: {r.get('error')}" for r in recs
                               if r and r.get("status") in ("failed", "skipped")][:3]
         elif all(r and r.get("status") == "done" for r in recs):
-            host["result"] = "live"
+            host["result"] = CONFIGURED
         else:
             host["result"] = "incomplete"
         hosts.append(host)
@@ -158,7 +164,7 @@ def to_markdown(m: dict) -> str:
     lines = [f"# {m.get('zone', '')}: Cloudflare → BytePlus",
              "",
              f"{m.get('source', 'Cloudflare')} → {m.get('target', 'BytePlus')}. "
-             + ("Results of the live run." if m["live"] else "Assessment: nothing has been created yet."),
+             + (AFTER_RUN + "." if m["live"] else "Assessment: nothing has been created yet."),
              f"Rendered {m['rendered']}." + (f" {m['provenance']}." if m.get("provenance") else ""),
              "",
              f"| {verb} | Approximate | Not migrated | Already on BytePlus |",
@@ -231,7 +237,7 @@ table{width:100%;border-collapse:collapse;margin:8px 0 4px;font-size:14px}
 th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line)}
 th{color:var(--muted);font-weight:600;font-size:13px}
 .pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
-.p-live,.p-migrated{background:var(--okbg);color:var(--ok)}.p-approximate,.p-incomplete,.p-planned{background:var(--warnbg);color:var(--warn)}
+.p-configured,.p-migrated{background:var(--okbg);color:var(--ok)}.p-approximate,.p-incomplete,.p-planned{background:var(--warnbg);color:var(--warn)}
 .p-failed,.p-not_migrated{background:var(--badbg);color:var(--bad)}
 code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--card);padding:1px 5px;border-radius:4px}
 .muted{color:var(--muted)}.err{color:var(--bad);font-size:13px}
@@ -271,15 +277,15 @@ def _table(cols, rows) -> str:
 def to_html(m: dict, created: dict | None = None) -> str:
     verb = "Migrated" if m["live"] else "Will migrate"
     c = m["counts"]
-    hosts_live = sum(1 for h in m.get("hosts") or [] if h["result"] == "live")
+    hosts_live = sum(1 for h in m.get("hosts") or [] if h["result"] == CONFIGURED)
     parts = [f"<h1>{_e(m.get('zone'))}: Cloudflare → BytePlus</h1>",
              f"<p class='sub'>{_e(m.get('source', 'Cloudflare'))} → {_e(m.get('target', 'BytePlus'))}. "
-             + ("Results of the live run" if m["live"] else "Assessment — nothing has been created yet")
+             + (AFTER_RUN if m["live"] else "Assessment — nothing has been created yet")
              + f" · rendered {_e(m['rendered'])}"
              + (f" · {_e(m['provenance'])}" if m.get("provenance") else "") + "</p>",
              "<div class='cards'>"]
     if m.get("hosts"):
-        label = "hosts live on BytePlus" if m["live"] else "hosts in scope"
+        label = "hosts configured on BytePlus" if m["live"] else "hosts in scope"
         value = f"{hosts_live}/{len(m['hosts'])}" if m["live"] else str(len(m["hosts"]))
         parts.append(f"<div class='card ok'><b>{value}</b><span>{label}</span></div>")
     parts += [f"<div class='card ok'><b>{c[MIGRATED]}</b><span>{verb.lower()} 1:1</span></div>",

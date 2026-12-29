@@ -178,6 +178,11 @@ Three rules keep a resume clean, and the Resume prompt already says them:
   check what's on BytePlus first. Verify does this for you.
 - **A changed plan needs a new preview and a new yes.**
 
+On a resume, the preview still dry-runs the whole plan, but it also says what
+the next run will **actually send**: how many steps are done and won't be sent
+again, which failed steps run again, which steps run for the first time, and
+which are only read again. Approve that, not the whole plan's count.
+
 If you update HelloBP mid-migration, the run can still be finished: the check
 warns that the plan came from the older version and lets it continue.
 

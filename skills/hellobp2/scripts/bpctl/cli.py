@@ -58,7 +58,7 @@ from . import extract as extract_mod
 from .config import account_files, connector_only_in, load_cloudflare_credentials, load_credentials, mask, resolve_live
 from .services import SERVICES, resolve, service_table
 
-VERSION = "2.5.5"
+VERSION = "2.5.6"
 
 # The skill directory: .../skills/hellobp2/, two levels above this module
 # (bpctl/ -> scripts/ -> hellobp2/). Reference files are resolved from here.
@@ -1229,6 +1229,15 @@ def cmd_migrate(args) -> int:
         # token's permissions, domains already on BytePlus, switched-off
         # features, WAF steps without a region. Reads only.
         result["preflight"] = migrate_mod.preflight(plan, bp=bp, cf=cf, root=root)
+        try:
+            live_state = json.loads((root / "run" / "state.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            live_state = None
+        resume = migrate_mod.resume_scope(plan, live_state)
+        if resume:
+            # The dry run covers the whole plan; this says what a live run would send.
+            result["resume"] = resume
+            print(f"resume: {resume['summary']}", file=sys.stderr, flush=True)
         runner.state["preflight"] = result["preflight"]
         runner._save_state()
         if not result["preflight"]["ok"]:
