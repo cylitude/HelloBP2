@@ -32,7 +32,7 @@ Otherwise call the script directly — it needs no installation:
 python3 <repo>/skills/hellobp2/scripts/bpctl.py --version
 ```
 
-Expected: `bpctl 2.5.3`. Resolve the path once and reuse it; your working
+Expected: `bpctl 2.5.4`. Resolve the path once and reuse it; your working
 directory is usually the user's project, not this repo.
 
 ## Credentials
@@ -285,6 +285,8 @@ answer:
    with `bpctl migrate update migration/<zone> --body-file decisions.json`, and
    add Rules Engine and WAF steps with `bpctl migrate steps migration/<zone>
    --body-file steps.json` (`{"steps": [...]}`, a batch at a time —
+   when the user keeps a host on Cloudflare, `bpctl migrate hold migration/<zone>
+   --body-file hold.json` (`{"hosts": [...], "why": "..."}`) takes it out of every step —
    `skills/hellobp2-migrate/references/plan-format.md`). Migrate what the
    playbook maps, with its steps: every proxied host (placeholder origins
    included) and every setting with a direct BytePlus field. `needs_person` is

@@ -51,6 +51,7 @@ the connector's tools, and the same plan runner does the live work:
 | reading `inventory.json`, `coverage.json`, `raw/…` | `migration_read {zone, path}` (no `path`: list the folder) |
 | deciding items in `plan/report.json` | `migration_update {zone, items: [{ref, status, byteplus, why, steps, …}]}` — a batch at a time |
 | `bpctl migrate steps migration/<zone> --body-file F` | `migration_add_steps {zone, steps, replace?}` — up to 40 new steps a call |
+| `bpctl migrate hold migration/<zone> --body-file F` | `migration_hold_hosts {zone, hosts, why}` — the user keeps hosts on Cloudflare: takes them out of every step |
 | writing another plan file (`plan/payloads/…`) | `migration_save {zone, path, content}` — one call per file; never rewrite `plan/steps.json` whole |
 | `bpctl migrate check migration/<zone>` | `migration_check {zone}` |
 | `bpctl migrate apply migration/<zone>` | `migration_preview {zone}` |

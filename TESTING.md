@@ -1064,3 +1064,23 @@ with its steps. No `no_equivalent` reason in the 13 saved Claude and Haiku plans
 reads like that (all pass); Doubao's four do (all refused).
 
 271 tests.
+
+### 24.7 Keeping a host on Cloudflare (2.5.4)
+
+In the first real Doubao migration the user decided `api` stays on Cloudflare
+(its missing-x-api-key block has no verified BytePlus form). Doubao marked the
+host's item `not_migrated` but could not remove the draft's steps for it — its
+policy, domain, HTTPS, per-host WAF rules and its place in WAF onboarding — so
+the preview still created it. Doubao refused to present that preview; nothing
+was written. And the check had passed the plan.
+
+- `migration_hold_hosts` / `bpctl migrate hold` takes hosts out of the plan:
+  drops their own steps and every step depending on them, removes them from
+  shared steps (WAF onboarding `Domains`, `HostList`, `hosts`), and marks the
+  host and the items that applied only to it `not_migrated` / `out_of_scope`
+  with the user's reason, listed under "stays on Cloudflare".
+- The check refuses a step that creates or configures a host the report says is
+  not migrated.
+
+On a copy of Doubao's plan: 7 steps removed, 3 shared steps narrowed, 2
+api-only rules marked as staying, nothing left mentioning the host. 273 tests.

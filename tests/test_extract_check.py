@@ -551,3 +551,12 @@ def test_no_equivalent_that_names_an_alternative_is_approximate():
     assert any("names a BytePlus alternative" in p for p in check.deferral_problems([held], RULE_UNITS))
     held["why"] = "BytePlus WAF has no JA4 condition"
     assert check.deferral_problems([held], RULE_UNITS) == []
+
+
+def test_a_held_host_must_not_be_created_by_any_step():
+    units = [{"kind": "host", "ref": "api.example.com"}]
+    items = [{"ref": "api.example.com", "status": "not_migrated", "reason": "needs_person",
+              "cloudflare_refs": ["api.example.com"]}]
+    steps = [{"id": "d-api", "action": "AddTemplateDomain", "body": {"Domain": "api.example.com"}}]
+    assert any("migration_hold_hosts" in p for p in check.held_host_problems(items, units, steps))
+    assert check.held_host_problems(items, units, []) == []

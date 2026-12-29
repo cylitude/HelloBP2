@@ -145,3 +145,38 @@ def test_add_steps_appends_a_batch_and_replaces_only_when_asked(tmp_path):
     ids = [s["id"] for s in json.loads((plan / "steps.json").read_text())["steps"]]
     assert fixed["replaced"] == ["w1"] and ids == ["001", "w1", "w2"]
     assert not scaffold.add_steps(tmp_path, [{"id": "x"}])["ok"], "a step needs service and action"
+
+
+def test_hold_hosts_takes_a_host_out_of_every_step(tmp_path):
+    plan = tmp_path / "plan"
+    (plan / "payloads").mkdir(parents=True)
+    (plan / "payloads" / "p-api.json").write_text("{}")
+    steps = [
+        {"id": "p-api", "service": "cdn", "action": "CreateServiceTemplate", "hosts": ["api.example.com"],
+         "body_file": "payloads/p-api.json"},
+        {"id": "p-api-lock", "service": "cdn", "action": "LockTemplate", "body": {"TemplateId": "{{p-api.Result.TemplateId}}"}},
+        {"id": "d-api", "service": "cdn", "action": "AddTemplateDomain", "body": {"Domain": "api.example.com"}},
+        {"id": "d-www", "service": "cdn", "action": "AddTemplateDomain", "body": {"Domain": "www.example.com"}},
+        {"id": "waf-on", "service": "waf", "action": "CreateVolcWafServicesByBytePlusCDN",
+         "body": {"Domains": ["www.example.com", "api.example.com"]}},
+        {"id": "w-allow", "service": "waf", "action": "CreateAclRule", "body": {"HostList": ["api.example.com"]}},
+    ]
+    (plan / "steps.json").write_text(json.dumps({"steps": steps}))
+    items = [{"ref": "api.example.com", "feature": "api", "status": "migrated", "steps": ["p-api", "d-api"],
+              "cloudflare_refs": ["api.example.com"]},
+             {"ref": "RW1", "feature": "rewrite on api", "status": "migrated", "steps": ["p-api"],
+              "hosts": ["api.example.com"], "cloudflare_refs": ["RW1"]},
+             {"ref": "W1", "feature": "waf on all", "status": "approximate", "steps": ["waf-on"],
+              "hosts": ["www.example.com", "api.example.com"], "cloudflare_refs": ["W1"]}]
+    (plan / "report.json").write_text(json.dumps({"items": items}))
+    out = scaffold.hold_hosts(tmp_path, ["api.example.com"], "the user keeps the API on Cloudflare")
+    assert sorted(out["steps_removed"]) == ["d-api", "p-api", "p-api-lock", "w-allow"]
+    kept = json.loads((plan / "steps.json").read_text())["steps"]
+    assert [s["id"] for s in kept] == ["d-www", "waf-on"] and kept[1]["body"]["Domains"] == ["www.example.com"]
+    assert not (plan / "payloads" / "p-api.json").exists()
+    by = {i["ref"]: i for i in json.loads((plan / "report.json").read_text())["items"]}
+    assert by["api.example.com"]["status"] == "not_migrated" and by["api.example.com"]["reason"] == "out_of_scope"
+    assert by["RW1"]["status"] == "not_migrated" and by["W1"]["status"] == "approximate"
+    assert by["W1"]["hosts"] == ["www.example.com"]
+    with pytest.raises(scaffold.ScaffoldError):
+        scaffold.hold_hosts(tmp_path, ["www.example.com"], "")

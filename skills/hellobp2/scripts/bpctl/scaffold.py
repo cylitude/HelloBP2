@@ -587,3 +587,130 @@ def add_steps(root: Path, steps: list, replace: bool = False) -> dict:
     return {"ok": not refused, "added": added, "replaced": replaced, "refused": refused,
             "steps_in_plan": len(existing),
             "next": "cite these ids in the items they carry with migration_update, then migration_check"}
+
+
+_REF = re.compile(r"\{\{\s*([^{}.\s]+)\.")
+HOST_KEYS = ("Domain", "Host")
+HOST_LIST_KEYS = ("Domains", "HostList")
+
+
+def _names(value):
+    if isinstance(value, str):
+        return [v.strip().lower() for v in value.split(",") if v.strip()]
+    return [str(v).lower() for v in value] if isinstance(value, list) else []
+
+
+def step_hosts(step: dict) -> set:
+    """Every host a step creates, attaches or configures."""
+    body = step.get("body") if isinstance(step.get("body"), dict) else {}
+    out = {str(h).lower() for h in step.get("hosts") or []}
+    for key in HOST_KEYS:
+        if isinstance(body.get(key), str):
+            out.update(_names(body[key]))
+    for key in HOST_LIST_KEYS:
+        out.update(_names(body.get(key)))
+    return out
+
+
+def hold_hosts(root: Path, hosts: list, why: str) -> dict:
+    """Take hosts out of the plan: they stay on Cloudflare by the user's choice.
+
+    Drops every step that is theirs alone (and every step that depends on a
+    dropped one), removes them from shared steps (WAF onboarding, multi-host
+    rules), and marks them — and items that applied only to them — not_migrated.
+    """
+    if not isinstance(hosts, list) or not hosts:
+        raise ScaffoldError("hosts must be a non-empty list of host names")
+    if not str(why or "").strip():
+        raise ScaffoldError("why is required: the reason the user gave for keeping these hosts on Cloudflare")
+    held = {str(h).strip().lower() for h in hosts}
+    plan_dir = root / "plan"
+    try:
+        plan = json.loads((plan_dir / "steps.json").read_text(encoding="utf-8"))
+        report = json.loads((plan_dir / "report.json").read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ScaffoldError("no plan: run migration_draft first") from exc
+    steps = plan.get("steps") or []
+    dropped = set()
+    changed = []
+    while True:
+        more = False
+        for step in steps:
+            sid = str(step.get("id"))
+            if sid in dropped:
+                continue
+            body = step.get("body") if isinstance(step.get("body"), dict) else {}
+            mine = step_hosts(step)
+            refs = set(_REF.findall(json.dumps({k: v for k, v in step.items() if k != "readback"}))) - {sid}
+            alone = bool(mine) and mine <= held
+            if alone or any(isinstance(body.get(k), str) and _names(body[k]) and set(_names(body[k])) <= held
+                            for k in HOST_KEYS) or (refs & dropped):
+                dropped.add(sid)
+                more = True
+        if not more:
+            break
+    kept = []
+    for step in steps:
+        sid = str(step.get("id"))
+        if sid in dropped:
+            if step.get("body_file"):
+                try:
+                    (plan_dir / step["body_file"]).unlink()
+                except OSError:
+                    pass
+            continue
+        body = step.get("body") if isinstance(step.get("body"), dict) else {}
+        touched = False
+        for key in HOST_LIST_KEYS:
+            names = _names(body.get(key))
+            if names and set(names) & held:
+                left = [h for h in (body[key].split(",") if isinstance(body[key], str) else body[key])
+                        if str(h).strip().lower() not in held]
+                body[key] = ",".join(x.strip() for x in left) if isinstance(body[key], str) else left
+                touched = True
+        if step.get("hosts") and {str(h).lower() for h in step["hosts"]} & held:
+            step["hosts"] = [h for h in step["hosts"] if str(h).lower() not in held]
+            touched = True
+        if touched:
+            changed.append(sid)
+        kept.append(step)
+    plan["steps"] = kept
+    note = str(why).strip()
+    items_changed = []
+    for item in report.get("items") or []:
+        refs = {str(r).lower() for r in item.get("cloudflare_refs") or []}
+        before_steps = list(item.get("steps") or [])
+        before_hosts = list(item.get("hosts") or [])
+        if refs & held and not (refs - held - {str(item.get("ref") or "").lower()}):
+            host = sorted(refs & held)[0]
+            item.update(status="not_migrated", reason="out_of_scope", steps=[],
+                        why=f"kept on Cloudflare by the user's choice: {note}", byteplus="")
+            item.pop("differs", None)
+            item.pop("decided_by", None)
+            items_changed.append(item.get("ref") or host)
+            continue
+        item["steps"] = [s for s in before_steps if str(s) not in dropped]
+        if before_hosts:
+            item["hosts"] = [h for h in before_hosts if str(h).lower() not in held]
+        lost_all = (before_hosts and not item["hosts"]) or (before_steps and not item["steps"])
+        if lost_all and item.get("status") in ("migrated", "approximate") and not \
+                str(item.get("byteplus") or "").lower().startswith("nothing to set"):
+            item.update(status="not_migrated", reason="out_of_scope", steps=[],
+                        why=f"applies only to {', '.join(sorted(held))}, kept on Cloudflare by the user's "
+                            f"choice: {note}")
+            item.pop("differs", None)
+            items_changed.append(item.get("ref") or item.get("feature"))
+        elif item["steps"] != before_steps or item.get("hosts", []) != before_hosts:
+            items_changed.append(item.get("ref") or item.get("feature"))
+    if isinstance(report.get("hosts"), list):
+        report["hosts"] = [h for h in report["hosts"] if str((h or {}).get("host", "")).lower() not in held]
+    stays = report.setdefault("stays_on_cloudflare", [])
+    for host in sorted(held):
+        line = f"{host} (the user's choice: {note})"
+        if line not in stays:
+            stays.append(line)
+    (plan_dir / "steps.json").write_text(json.dumps(plan, indent=1, ensure_ascii=False), encoding="utf-8")
+    (plan_dir / "report.json").write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
+    return {"ok": True, "held": sorted(held), "steps_removed": sorted(dropped), "steps_changed": changed,
+            "items_changed": items_changed, "steps_in_plan": len(kept),
+            "next": "migration_check, then migration_preview — the preview no longer creates these hosts"}

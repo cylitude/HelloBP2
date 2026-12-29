@@ -27,6 +27,7 @@ Commands:
     bpctl migrate update <dir> --body-file F   record decisions for items, by ref
     bpctl migrate policy <dir> --body-file F   add a host-scoped rule to hosts' delivery policies
     bpctl migrate steps <dir> --body-file F    append steps ({"steps": [...], "replace": false})
+    bpctl migrate hold <dir> --body-file F     keep hosts on Cloudflare ({"hosts": [...], "why": "..."})
     bpctl migrate check <dir>        hold the plan to coverage and safety rules
     bpctl migrate apply <dir>        check, preview, then run (--live) an agent-written plan
     bpctl migrate status|report <dir>
@@ -57,7 +58,7 @@ from . import extract as extract_mod
 from .config import account_files, connector_only_in, load_cloudflare_credentials, load_credentials, mask, resolve_live
 from .services import SERVICES, resolve, service_table
 
-VERSION = "2.5.3"
+VERSION = "2.5.4"
 
 # The skill directory: .../skills/hellobp2/, two levels above this module
 # (bpctl/ -> scripts/ -> hellobp2/). Reference files are resolved from here.
@@ -1012,6 +1013,18 @@ def cmd_migrate(args) -> int:
             return _fail(str(exc))
         return _emit(result, code=0 if result["ok"] else 1)
 
+    if args.step == "hold":
+        from . import scaffold
+        if not args.body_file:
+            return _fail('hold needs --body-file with {"hosts": [...], "why": "the user\'s reason"}')
+        try:
+            body = _decode_json(Path(args.body_file).read_text(encoding="utf-8"), "--body-file")
+            result = scaffold.hold_hosts(root, body.get("hosts"), body.get("why"))
+        except (scaffold.ScaffoldError, ValueError, OSError, AttributeError) as exc:
+            return _fail(str(exc))
+        result["next"] = f"`bpctl migrate check {args.dir}`, then `bpctl migrate apply {args.dir}` (preview)"
+        return _emit(result, code=0)
+
     if args.step == "steps":
         from . import scaffold
         if not args.body_file:
@@ -1363,7 +1376,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("migrate", parents=[common],
                        help="extract a Cloudflare zone, check and run an agent-written plan, report")
-    p.add_argument("step", choices=["extract", "draft", "update", "policy", "steps", "check", "apply", "status", "verify", "report"])
+    p.add_argument("step", choices=["extract", "draft", "update", "policy", "steps", "hold", "check", "apply", "status", "verify", "report"])
     p.add_argument("--body-file", help="update: JSON {items: [{ref, status, byteplus, why, steps, ...}]}")
     p.add_argument("dir", help="the migration folder, e.g. migration/example.com")
     p.add_argument("--zone", help="extract: the Cloudflare zone name, e.g. example.com")

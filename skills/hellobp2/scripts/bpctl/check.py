@@ -477,6 +477,27 @@ def deferral_problems(items: list, units: list) -> list:
     return problems
 
 
+def held_host_problems(items: list, units: list, steps: list) -> list:
+    """A host the report says stays on Cloudflare must not be created by any step."""
+    from .scaffold import step_hosts
+    hosts = {u["ref"].lower() for u in units if u.get("kind") == "host"}
+    held = set()
+    for item in items:
+        if item.get("status") == "not_migrated":
+            held |= {str(r).lower() for r in item.get("cloudflare_refs") or []} & hosts
+    for item in items:
+        if item.get("status") in ("migrated", "approximate"):
+            held -= {str(h).lower() for h in item.get("hosts") or []} | (
+                {str(r).lower() for r in item.get("cloudflare_refs") or []} & hosts)
+    problems = []
+    for step in steps:
+        for host in sorted(step_hosts(step) & held):
+            problems.append(f"step {step.get('id')}: {host} is reported as not migrated, but this step "
+                            "creates or configures it. To keep a host on Cloudflare, use migration_hold_hosts "
+                            "(bpctl migrate hold), which takes it out of every step")
+    return problems
+
+
 def stale_plan(root: Path) -> list:
     """A plan that is not from this extract by this HelloBP, as errors to fix.
 
@@ -587,6 +608,7 @@ def check(root: Path, *, catalog=None) -> dict:
     if len(missing) > MAX_LISTED:
         errors.append(f"… and {len(missing) - MAX_LISTED} more not in the report (coverage.json)")
     errors += deferral_problems(items, units)
+    errors += held_host_problems(items, units, list(steps.values()))
     if not have_inventory:
         warnings.append("no inventory.json: coverage was not checked")
     else:

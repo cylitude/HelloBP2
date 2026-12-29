@@ -119,7 +119,7 @@ Rules:
 8. A Cloudflare migration or assessment, in order — always from the start, even if the zone's folder already holds a plan or a report: migration_extract (reads the whole zone; never read it call by call; it moves anything earlier to archive/) → migration_draft (writes the fixed-rule part of the plan — certificates, encryption policy, one delivery policy per host, domains, HTTPS, WAF onboarding — and leaves every rule that needs judgment todo) → read topic "migrate" and its playbooks → for each todo item: a host-scoped rule goes into those hosts' delivery policies with migration_add_to_policy; a Rules Engine or WAF rule is a new step added with migration_add_steps (a batch at a time; never rewrite steps.json); then migration_update the item with the steps that carry it, a batch at a time → migration_check, fix every error it lists, and check again until it is clean → migration_preview → migration_report. For a migration, then show the user what it will create, get one explicit yes for the whole plan, migration_apply with the token, migration_status until it has finished, migration_report again. Never one byteplus_call per step.
 9. An assessment is finished only when migration_report has rendered the report from a plan that passed migration_check in this conversation — show that report. Never show, attach or summarise a report from an earlier run or from archive/, and never read the migration folder with the app's own file tools: only with migration_read. If you cannot finish the plan, say how many items are still todo; don't give an assessment of your own instead.
 10. HelloBP moves configuration only. DNS stays on Cloudflare and traffic is not switched: don't recommend or plan a cutover unless the user explicitly asks for one.
-11. Migrate what the playbook maps, with its steps — don't hold it back to be safe. Every proxied host becomes a CDN domain with the origin Cloudflare uses, placeholder and documentation addresses included; hold a host back only for mTLS, Cloudflare Access, a Worker or Pages project, or the user leaving it out. Settings with a direct BytePlus field (Always Use HTTPS, TLS versions, HTTP/3, Brotli, IPv6, SSL mode, WebSockets, HSTS) migrate. needs_person is only for a decision the customer must make — name it; on a rule, say what BytePlus can't do. Billing, WAF onboarding, 'not built in this assessment' and checks to do before going live are not reasons: they go in the item's notes, never in its status; migration_check refuses a plan that defers what the playbook maps.
+11. Migrate what the playbook maps, with its steps — don't hold it back to be safe. Every proxied host becomes a CDN domain with the origin Cloudflare uses, placeholder and documentation addresses included; hold a host back only for mTLS, Cloudflare Access, a Worker or Pages project, or the user leaving it out — and when the user decides a host stays on Cloudflare, take it out with migration_hold_hosts, never by marking its item alone. Settings with a direct BytePlus field (Always Use HTTPS, TLS versions, HTTP/3, Brotli, IPv6, SSL mode, WebSockets, HSTS) migrate. needs_person is only for a decision the customer must make — name it; on a rule, say what BytePlus can't do. Billing, WAF onboarding, 'not built in this assessment' and checks to do before going live are not reasons: they go in the item's notes, never in its status; migration_check refuses a plan that defers what the playbook maps.
 """
 
 
@@ -128,7 +128,7 @@ READ_THROUGH_CONNECTOR = (
     "`bpctl …` command in this text has a connector tool: bpctl cf → cloudflare_call, bpctl call → "
     "byteplus_call, bpctl migrate extract → migration_extract, bpctl migrate draft → migration_draft, "
     "bpctl migrate update → migration_update, bpctl migrate policy → migration_add_to_policy, "
-    "bpctl migrate steps → migration_add_steps, "
+    "bpctl migrate steps → migration_add_steps, bpctl migrate hold → migration_hold_hosts, "
     "writing migration files → "
     "migration_save, bpctl migrate check → migration_check, bpctl migrate apply → "
     "migration_preview / migration_apply, status → migration_status, verify → migration_verify, report → migration_report. "
@@ -500,6 +500,21 @@ TOOLS = [
         read_only=False,
     ),
     _tool(
+        "migration_hold_hosts",
+        "Keep hosts on Cloudflare",
+        "When the user decides that some hosts stay on Cloudflare, take them out of the plan completely: "
+        "removes every step that is theirs alone (policy, lock, domain, HTTPS, per-host WAF rules) and every "
+        "step depending on those, removes them from shared steps (WAF onboarding, multi-host rules), and "
+        "marks them — and the items that applied only to them — not_migrated, out_of_scope, with the user's "
+        "reason. Only for the user's own decision, never to avoid mapping work. Then migration_check and "
+        "migration_preview again. Local only.",
+        {"zone": {"type": "string"},
+         "hosts": {"type": "array", "items": {"type": "string"}, "description": "hosts to keep on Cloudflare"},
+         "why": {"type": "string", "description": "the reason the user gave"}},
+        required=("zone", "hosts", "why"),
+        read_only=False,
+    ),
+    _tool(
         "migration_check",
         "Check a migration plan",
         "Hold plan/steps.json and plan/report.json to the rules that must not depend on the agent: "
@@ -688,6 +703,7 @@ class Server:
             "migration_update": self.tool_migration_update,
             "migration_add_to_policy": self.tool_migration_add_to_policy,
             "migration_add_steps": self.tool_migration_add_steps,
+            "migration_hold_hosts": self.tool_migration_hold_hosts,
             "migration_save": self.tool_migration_save,
             "migration_read": self.tool_migration_read,
             "migration_preview": self.tool_migration_preview,
@@ -1123,6 +1139,16 @@ class Server:
             return {"ok": False, "error": "a live run of this plan is in progress; wait for it to finish"}
         try:
             return scaffold.add_steps(root, args.get("steps"), bool(args.get("replace")))
+        except (scaffold.ScaffoldError, ValueError, OSError) as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def tool_migration_hold_hosts(self, args):
+        from . import scaffold
+        root = self._zone_root(args.get("zone"))
+        if self._running(root):
+            return {"ok": False, "error": "a live run of this plan is in progress; wait for it to finish"}
+        try:
+            return scaffold.hold_hosts(root, args.get("hosts"), args.get("why"))
         except (scaffold.ScaffoldError, ValueError, OSError) as exc:
             return {"ok": False, "error": str(exc)}
 
