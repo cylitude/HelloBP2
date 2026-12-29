@@ -173,6 +173,13 @@ def to_markdown(m: dict) -> str:
              ""]
     if m.get("warnings"):
         lines += ["## Check first", ""] + [f"- {w}" for w in m["warnings"]] + [""]
+    t = m.get("timeline")
+    if t and t.get("phases"):
+        lines += ["## How long the migration will take", "", t["say"], "",
+                  "| Part | Steps | Usually | Why it can take a while |", "|---|---|---|---|"]
+        lines += [f"| {_cell(p['phase'])} | {p['steps']} | {_cell(p['usually'])} | "
+                  f"{_cell('; '.join(p['slow_because']))} |" for p in t["phases"]]
+        lines.append("")
     if m.get("hosts"):
         lines += ["## Hosts", "", "| Host | Origin | Policy | Result |", "|---|---|---|---|"]
         for h in m["hosts"]:
@@ -297,6 +304,13 @@ def to_html(m: dict, created: dict | None = None) -> str:
     if m.get("warnings"):
         parts.append("<div class='note'><b>Check first</b><ul>"
                      + "".join(f"<li>{_e(w)}</li>" for w in m["warnings"]) + "</ul></div>")
+    t = m.get("timeline")
+    if t and t.get("phases"):
+        parts.append("<h2>How long the migration will take</h2>"
+                     f"<div class='note'>{_e(t['say'])}</div>"
+                     + _table(("Part", "Steps", "Usually", "Why it can take a while"),
+                              [(_e(p["phase"]), str(p["steps"]), _e(p["usually"]), _e("; ".join(p["slow_because"])))
+                               for p in t["phases"]]))
     parts.append("<div class='bar'><input id='q' placeholder='Filter by host or feature…'></div>")
 
     if m.get("hosts"):
@@ -400,6 +414,13 @@ def render(root: Path) -> dict:
         merged["warnings"] = [f"The plan no longer passes the check: {e}" for e in checked["errors"][:5]] \
             + list(merged.get("warnings") or [])
     merged["_steps"] = list(((state or {}).get("steps") or {}).values())
+    if not live_run:
+        # An assessment: say how long the migration run will take, part by part.
+        from . import migrate as migrate_mod
+        try:
+            merged["timeline"] = migrate_mod.timeline(migrate_mod.load_plan(root))
+        except migrate_mod.PlanError:
+            pass
     created = _results(root, state)
     html_path, md_path = root / "report.html", root / "report.md"
     html_path.write_text(to_html(merged, created), encoding="utf-8")

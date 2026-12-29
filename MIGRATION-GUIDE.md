@@ -70,19 +70,19 @@ Use only the hellobp2-acme connector's tools (no shell, no other skill, no conso
 **Migrate a zone**
 
 ```text
-Use only the hellobp2-acme connector's tools (no shell, no other skill, no console). Start with hellobp_status. Migrate <zone>'s configuration to BytePlus: migration_extract, migration_draft, decide every item from the playbook, migration_check until it is clean, then migration_preview. Origins stay where they are and DNS stays on Cloudflare: no cutover. Fix anything the preview's preflight lists. Show me what it will create, what may be billed (WAF) and any DNS validation records it will add, and ask me once before migration_apply. Then follow the run with migration_status (wait_s 45), show me its digest as it changes, and finish with migration_verify and migration_report.
+Use only the hellobp2-acme connector's tools (no shell, no other skill, no console). Start with hellobp_status. Migrate <zone>'s configuration to BytePlus: migration_extract, migration_draft, decide every item from the playbook, migration_check until it is clean, then migration_preview. Origins stay where they are and DNS stays on Cloudflare: no cutover. Fix anything the preview's preflight lists. Show me what it will create, what may be billed (WAF), any DNS validation records it will add and how long each part will take, and ask me once before migration_apply. Then follow the run with migration_status (wait_s 45), show me its digest as it changes — tell me when a slow part (certificates, WAF) starts and how long it usually takes — and finish with migration_verify and migration_report. When it starts, remind me I can ask you for an update at any time.
 ```
 
 **Migrate, keeping a host on Cloudflare**
 
 ```text
-Use only the hellobp2-acme connector's tools (no shell, no other skill, no console). Start with hellobp_status. Migrate <zone>'s configuration to BytePlus, but keep <host> on Cloudflare because <reason>: migration_extract, migration_draft, decide every item from the playbook, migration_check until it is clean, then migration_preview, taking <host> out with migration_hold_hosts before the check. Origins stay where they are and DNS stays on Cloudflare: no cutover. Fix anything the preview's preflight lists. Show me what it will create, what may be billed (WAF) and any DNS validation records it will add, and ask me once before migration_apply. Then follow the run with migration_status (wait_s 45), show me its digest as it changes, and finish with migration_verify and migration_report.
+Use only the hellobp2-acme connector's tools (no shell, no other skill, no console). Start with hellobp_status. Migrate <zone>'s configuration to BytePlus, but keep <host> on Cloudflare because <reason>: migration_extract, migration_draft, decide every item from the playbook, migration_check until it is clean, then migration_preview, taking <host> out with migration_hold_hosts before the check. Origins stay where they are and DNS stays on Cloudflare: no cutover. Fix anything the preview's preflight lists. Show me what it will create, what may be billed (WAF), any DNS validation records it will add and how long each part will take, and ask me once before migration_apply. Then follow the run with migration_status (wait_s 45), show me its digest as it changes — tell me when a slow part (certificates, WAF) starts and how long it usually takes — and finish with migration_verify and migration_report. When it starts, remind me I can ask you for an update at any time.
 ```
 
 **How is it going?**
 
 ```text
-Use only the hellobp2-acme connector's tools (no shell, no other skill, no console). How is the <zone> migration going? Call migration_status with wait_s 45 and show me its digest. For each failed step, tell me its fix in plain words.
+Use only the hellobp2-acme connector's tools (no shell, no other skill, no console). How is the <zone> migration going? Call migration_status now (wait_s 0) and show me its digest: which part it's in, how long that usually takes, and what's left. For each failed step, tell me its fix in plain words.
 ```
 
 **Resume after a failure**
@@ -141,13 +141,43 @@ comes with the fix, and the run won't start until it's clean. Then you get
 3. Which DNS records will be added? (one TXT per certificate)
 4. Is anything approximate that matters to this customer?
 
-**While it runs** — a zone is usually 50–300 steps. Most of the time goes on
-waiting: about 20 minutes for each free certificate to be issued, and a few
-minutes for the CDN domains to finish deploying before WAF onboarding. The agent follows the
-run and shows a three-line digest: done, now, next. Your computer also shows a
-notification when a certificate is issued, at the first failure, and when the
-run ends (`HELLOBP_NOTIFY=0` turns them off). If the agent goes quiet, send
-**How is it going?**
+**While it runs** — the CDN part is quick; the waiting isn't. The preview
+(and the assessment report) gives this plan's own estimate, part by part.
+Typically:
+
+| Part | Usually | Why |
+|---|---|---|
+| Certificates: ordered, validation records added | under a minute | |
+| CDN setup — policies and domains | 1–2 min | about 1–2 s per step |
+| **Certificates: waiting to be issued** | **12–25 min** each | the certificate authority checks the TXT record; nothing to do but wait |
+| HTTPS, Rules Engine | under a minute each | |
+| **WAF onboarding** | **2–15 min** | it waits until the CDN domains have finished deploying their new settings; sent earlier, BytePlus refuses it |
+| WAF rules | 2–5 min | about 3 s per rule: paced, and each one read back |
+
+So a zone of about 10 hosts usually takes 20–50 minutes, and for most of it
+the run looks idle. **It isn't stuck.** The run says which part it's in and how
+long that usually takes; your computer shows a notification when a slow part
+starts, when a certificate is issued, at the first failure, and when the run
+ends (`HELLOBP_NOTIFY=0` turns them off). The agent shows a three-line digest —
+done, now (with the part and its usual time), next. Only if a part runs well
+past its usual time is something wrong: the run times out on its own and the
+failure says what to do.
+
+**Ask the agent any time.** The run carries on in the background on your
+computer, whatever you do in the chat, so you can ask as often as you like and
+get an answer straight away:
+
+| Ask | You get |
+|---|---|
+| *How is it going?* | steps done, the part it's in, how long that usually takes |
+| *What's left?* | the parts still to run, and roughly how long |
+| *Why is it taking so long?* | which wait it's in (a certificate, WAF onboarding) and its usual time |
+| *Did anything fail?* | each failed step, what kind of failure it is and its fix |
+| *What has been created so far?* | the steps done, by kind: policies, domains, certificates, WAF rules |
+
+Asking doesn't slow the run down or change anything. (**How is it going?**
+above is the same question with the tool spelled out, for an agent that
+doesn't pick it up.)
 
 **Finish** — `report.html` and `report.md` in the zone's folder
 (`<work-dir>/migration/<zone>/`), and the report in the chat. **"Migrated" means

@@ -66,6 +66,17 @@ AWAIT_DEPLOYED_ACTIONS = {"CreateVolcWafServicesByBytePlusCDN"}
 DEPLOY_WAIT_S = 900
 DEPLOY_POLL_S = 20
 
+# How long each part of a run usually takes, so the user knows before saying
+# yes and while it runs that a quiet stretch is a wait, not a hang. Measured on
+# live runs: CDN policies and domains ~1–2 s a step; a free certificate ~17 min
+# from its TXT record to issued; WAF onboarding waits for the CDN domains to
+# finish deploying after HTTPS (minutes); WAF rules ~3 s each (pace + read-back).
+PHASES = {"certificates": "Certificates", "policies": "CDN setup", "domains": "CDN setup",
+          "https": "HTTPS", "rules": "Rules Engine", "waf": "WAF", "dns": "Cloudflare DNS"}
+CERT_WAIT_S = (12 * 60, 25 * 60)
+DEPLOY_WAIT_RANGE_S = (2 * 60, DEPLOY_WAIT_S)
+SLOW_PHASE_S = 5 * 60          # announce a phase that can take longer than this
+
 DONE, FAILED, SKIPPED, PREVIEWED = "done", "failed", "skipped", "previewed"
 
 
@@ -552,7 +563,9 @@ class Runner:
             if self.now() - started >= DEPLOY_WAIT_S:
                 self.log(f"      still deploying after {DEPLOY_WAIT_S}s: {', '.join(pending)}; going ahead")
                 return
-            self.log(f"      waiting for {len(pending)} domain(s) to finish deploying: {', '.join(pending[:4])}"
+            self.log(f"      waiting for {len(pending)} domain(s) to finish deploying "
+                     f"({int(self.now() - started) // 60} min so far, usually a few, up to {DEPLOY_WAIT_S // 60}): "
+                     f"{', '.join(pending[:4])}"
                      + ("…" if len(pending) > 4 else ""))
             self.sleep(DEPLOY_POLL_S)
 
@@ -680,7 +693,10 @@ class Runner:
             if self.now() - started >= timeout:
                 record.update(status=FAILED, error=f"still {value!r} after {int(timeout)}s")
                 return record
-            self.log(f"      waiting: {until['path']} is {value!r}; next check in {int(interval)}s")
+            waited = int(self.now() - started)
+            lo, hi, why = step_estimate(step)
+            self.log(f"      waiting ({waited // 60} min so far, usually {fmt_duration(lo, hi)}): "
+                     f"{until['path']} is {value!r}; next check in {int(interval)}s")
             self.sleep(interval)
 
     # the whole plan
@@ -692,6 +708,9 @@ class Runner:
                           zone=self.plan.get("zone"), started=self.state.get("started") or int(self.now()))
         broken: set = set()
         total = len(steps)
+        plan_time = timeline(self.plan, self.state if self.live else None)
+        part_of = {sid: p for p in plan_time["parts"] for sid in p["ids"]}
+        current_part = None
         for n, step in enumerate(steps, 1):
             sid = str(step["id"])
             prior = status.get(sid, {})
@@ -718,6 +737,10 @@ class Runner:
                 self.log(f"{n:>4}/{total} {sid:<6} SKIPPED  {step.get('what', '')}")
                 self._save_state()
                 continue
+            part = part_of.get(sid) or {"phase": phase_of(step)}
+            if part.get("index") != (current_part or {}).get("index") or current_part is None:
+                current_part = part
+                self._enter_phase(part, len(plan_time["parts"]))
             try:
                 if self.live and prior.get("status") == FAILED and prior.get("readback") == "mismatch" \
                         and step.get("readback"):
@@ -748,6 +771,7 @@ class Runner:
                 self.sleep(float(step["pace_s"]))
         self.state["finished"] = int(self.now())
         self.state.pop("notified_failure", None)
+        self.state.pop("stage", None)
         self._save_state()
         result = summarize(self.plan, self.state, live=self.live)
         if self.live and self.notify:
@@ -755,6 +779,18 @@ class Runner:
             self._notify(f"run finished: {counts.get(DONE, 0)} of {result['steps']} steps done"
                          + (f", {len(result['problems'])} need attention" if result["problems"] else ""))
         return result
+
+    def _enter_phase(self, ph: dict, of: int) -> None:
+        """Say which part of the run is starting and how long it usually takes."""
+        usually = ph.get("usually") or ""
+        why = "; ".join(ph.get("slow_because") or [])
+        self.log(f"── {ph['phase']}" + (f" (part {ph['index']} of {of})" if ph.get("index") else "")
+                 + (f": usually {usually}" if usually else "") + (f" — {why}" if why else ""))
+        self.state["stage"] = {"phase": ph["phase"], "index": ph.get("index"), "of": of, "usually": usually,
+                               "slow_because": ph.get("slow_because") or [], "started": int(self.now())}
+        self._save_state()
+        if self.live and self.notify and ph.get("hi", 0) >= SLOW_PHASE_S:
+            self._notify(f"{ph['phase']} started — usually {usually}. It may look idle; it isn't stuck.")
 
     def _notify(self, message: str) -> None:
         try:
@@ -1066,6 +1102,137 @@ def resume_scope(plan: dict, state: dict | None) -> dict | None:
                 + (f" Without retry_failed, {len(plain['held_back'])} step(s) stay held back."
                          if failed else ""))
     return {"summary": text, "failed_or_skipped": failed, "with_retry_failed": with_retry, "without": plain}
+
+
+def phase_of(step: dict) -> str:
+    """The part of the run a step belongs to, in words a user knows."""
+    stage = str(step.get("stage") or "").lower()
+    if stage in PHASES:
+        return PHASES[stage]
+    if stage:
+        return stage.replace("-", " ").replace("_", " ").capitalize()
+    if step.get("kind") == "cloudflare":
+        return "Cloudflare DNS"
+    service = str(step.get("service") or (step.get("poll") or {}).get("service") or "")
+    return {"waf": "WAF", "certificate": "Certificates", "dns": "BytePlus DNS"}.get(service, "CDN setup")
+
+
+def step_estimate(step: dict) -> tuple:
+    """(shortest, longest) seconds a step usually takes, and why it may be slow."""
+    if step.get("kind") == "wait":
+        poll = step.get("poll") or {}
+        if "certificate" in f"{poll.get('service')} {poll.get('action')}".lower():
+            return CERT_WAIT_S[0], CERT_WAIT_S[1], "a free certificate takes 12–25 minutes to be issued once its validation record is in DNS"
+        timeout = float(step.get("timeout_s", 3600))
+        return float(step.get("interval_s", 60)), timeout, f"waits up to {int(timeout // 60)} minutes"
+    base = 1.5 + float(step.get("pace_s") or 0) + (1 if step.get("readback") else 0)
+    if step.get("await_deployed") or step.get("action") in AWAIT_DEPLOYED_ACTIONS:
+        return (base + DEPLOY_WAIT_RANGE_S[0], base + DEPLOY_WAIT_RANGE_S[1],
+                "it first waits for the CDN domains to finish deploying their new settings (a few minutes, up to 15)")
+    return base, base * 2, ""
+
+
+def fmt_duration(lo: float, hi: float) -> str:
+    if hi < 60:
+        return "under a minute"
+    lo_m, hi_m = max(1, round(lo / 60)), max(1, round(hi / 60))
+    return f"about {hi_m} min" if lo_m == hi_m else f"{lo_m}–{hi_m} min"
+
+
+def _awaits_deploy(step: dict) -> bool:
+    return bool(step.get("await_deployed") or step.get("action") in AWAIT_DEPLOYED_ACTIONS)
+
+
+def _part_name(phase: str, steps: list) -> str:
+    """A part's name says what it does, so the same phase twice reads naturally."""
+    if phase == "Certificates":
+        return ("Certificates: waiting to be issued" if all(s.get("kind") == "wait" for s in steps)
+                else "Certificates: ordered, validation records added")
+    if phase == "WAF":
+        return "WAF onboarding" if all(_awaits_deploy(s) for s in steps) else "WAF rules"
+    return phase
+
+
+def timeline(plan: dict, state: dict | None = None) -> dict:
+    """How long the run will take, part by part in the order it runs, for the
+    steps still to run. A part is a stretch of consecutive steps of one kind."""
+    done = set()
+    if state and state.get("live"):
+        done = {sid for sid, r in (state.get("steps") or {}).items() if r.get("status") == DONE}
+    parts, chunk = [], []
+    for step in plan["steps"]:
+        if str(step.get("id")) in done:
+            continue
+        # A waiting step (a certificate, WAF onboarding) is its own part, so
+        # its wait is named and announced rather than hidden among quick steps.
+        key = (phase_of(step), step.get("kind") == "wait" or _awaits_deploy(step))
+        if chunk and chunk[-1][0] != key:
+            parts.append(chunk)
+            chunk = []
+        chunk.append((key, step))
+    if chunk:
+        parts.append(chunk)
+    items = []
+    for i, chunk in enumerate(parts, 1):
+        steps = [s for _, s in chunk]
+        lo = hi = 0.0
+        why: list = []
+        for s in steps:
+            a, b, w = step_estimate(s)
+            lo, hi = lo + a, hi + b
+            if w and w not in why:
+                why.append(w)
+        items.append({"index": i, "phase": _part_name(chunk[0][0][0], steps), "steps": len(steps),
+                      "first": str(steps[0]["id"]), "ids": [str(s["id"]) for s in steps],
+                      "lo": int(lo), "hi": int(hi), "usually": fmt_duration(lo, hi), "slow_because": why})
+    lo, hi = sum(p["lo"] for p in items), sum(p["hi"] for p in items)
+    slow = [p for p in items if p["hi"] >= SLOW_PHASE_S]
+    if not items:
+        say = "Nothing left to run."
+    else:
+        say = (f"The run has {len(items)} parts and usually takes {fmt_duration(lo, hi)} in all. "
+               + ("Most of it is waiting: " + "; ".join(
+                   f"{p['phase']}, {p['usually']} ({' — '.join(p['slow_because'])})" for p in slow)
+                  + ". During a wait the run can look idle for many minutes: it isn't stuck, and a "
+                    "notification says when each wait starts and when the run ends." if slow else
+                  "Nothing in it waits for long."))
+    return {"parts": items, "phases": items, "total": fmt_duration(lo, hi), "lo": int(lo), "hi": int(hi),
+            "say": say}
+
+
+def digest(summary: dict) -> list:
+    """Three lines an agent can show the user as they are: done, now, next."""
+    counts, total = summary.get("counts") or {}, summary.get("steps") or 0
+    done, failed = counts.get("done", 0), counts.get("failed", 0) + counts.get("skipped", 0)
+    lines = [f"Done: {done} of {total} steps" + (f", {failed} need attention" if failed else "")]
+    latest = [l.strip() for l in summary.get("latest") or [] if l.strip()]
+    if summary.get("running"):
+        stage = summary.get("stage") or {}
+        where = ""
+        if stage:
+            where = (f"{stage['phase']}" + (f" (part {stage['index']} of {stage['of']})" if stage.get("index") else "")
+                     + f", {stage.get('elapsed_min', 0)} min in" + (f", usually {stage['usually']}" if stage.get("usually") else "")
+                     + (" — a wait, not stuck" if stage.get("slow_because") else "") + ": ")
+        lines.append("Now: " + where + (latest[-1].strip()[:160] if latest else "starting"))
+    else:
+        lines.append("Now: the run has finished" if summary.get("steps") else "Now: not running")
+    problems = summary.get("problems") or []
+    first = next((p for p in problems if p.get("kind") == "needs_you"), None) or (problems[0] if problems else None)
+    if first:
+        lines.append(f"Next: step {first.get('id')} ({first.get('kind')}): {first.get('fix', '')}"[:400])
+    elif not summary.get("running"):
+        lines.append("Next: migration_report")
+    return lines
+
+
+def with_stage(summary: dict, state: dict, now: float, *, running: bool) -> dict:
+    """Add the part of the run in progress, and the digest an agent shows the user."""
+    summary["running"] = bool(running)
+    stage = state.get("stage") if running else None
+    if stage:
+        summary["stage"] = dict(stage, elapsed_min=int((now - stage.get("started", now)) // 60))
+    summary["digest"] = digest(summary)
+    return summary
 
 
 def preview_summary(plan: dict) -> dict:

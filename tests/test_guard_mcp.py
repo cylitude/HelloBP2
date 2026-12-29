@@ -585,6 +585,7 @@ def test_migration_runs_once_on_one_yes_and_only_the_previewed_plan(env, monkeyp
 
     started, _ = _call(server, "migration_apply", zone=ZONE, confirm_token=preview["confirm_token"])
     assert started["ok"] and started["started"], started
+    assert "How is it going?" in started["ask_any_time"] and "at any time" in started["note"]
     assert _bp_writes(env) == ["CreateServiceTemplate", "LockTemplate"]
 
     status, _ = _call(server, "migration_status", zone=ZONE)
@@ -794,3 +795,11 @@ def test_the_guide_shows_exactly_the_prompts_setup_prints():
     guide = (Path(__file__).resolve().parent.parent / "MIGRATION-GUIDE.md").read_text(encoding="utf-8")
     block = guide.split("<!-- prompts:start", 1)[1].split("\n", 1)[1].split("<!-- prompts:end -->", 1)[0]
     assert block.strip() == prompts_markdown().strip(), "regenerate the prompts block in MIGRATION-GUIDE.md"
+
+
+def test_the_digest_names_the_part_and_how_long_it_usually_takes():
+    summary = {"running": True, "steps": 10, "counts": {"done": 4}, "latest": ["   5/10 c1-wait  waiting"],
+               "stage": {"phase": "Certificates: waiting to be issued", "index": 3, "of": 5,
+                         "usually": "12–25 min", "slow_because": ["x"], "elapsed_min": 6}}
+    now = mcp._digest(summary)[1]
+    assert "part 3 of 5" in now and "6 min in" in now and "usually 12–25 min" in now and "not stuck" in now

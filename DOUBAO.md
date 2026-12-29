@@ -277,7 +277,12 @@ short, with the connector on `--allow-live`, in a new task (新工作任务):
    asks for one explicit yes.
 3. **Watch:** it starts the run and follows it with `migration_status`
    (`wait_s` 45), showing you a three-line digest — done, now, next — as it
-   changes. The run also sends desktop notifications: when a certificate is
+   changes. The preview already said how long each part takes; the slow ones
+   are the certificate (12–25 min) and WAF onboarding (2–15 min), and the
+   digest says when you're in one. **Ask Doubao any time** — "How is it
+   going?", "What's left?", "Why is it taking so long?", "Did anything fail?" —
+   it checks the run and answers straight away. Asking doesn't slow the run or
+   change anything; the run keeps going in the background either way. The run also sends desktop notifications: when a certificate is
    issued, at the first failure, and when it finishes. Certificate validation
    can take about 20 minutes; a TXT record is added in Cloudflare DNS for each
    certificate. (`HELLOBP_NOTIFY=0` in the connector's environment turns
@@ -308,7 +313,7 @@ it going, resume, check and report. Replace `<zone>` and send.
 |---|---|
 | offers to install a "HelloBP" skill from its store, or opens the BytePlus console | decline, and send the prompt again: it names the connector, which is all it needs |
 | says "restart the HelloBP connector" | HelloBP was updated while the connector ran: 插件 → the connector → off, then on. A migration in progress carries on afterwards |
-| goes quiet during the run | it doesn't report background work by itself: send *How is it going?*, or watch for the desktop notifications |
+| goes quiet during the run | it doesn't report background work by itself: just ask — *How is it going?* — or watch for the desktop notifications |
 | runs `bpctl` in its shell | lock the account (`bpctl setup --lock-cli acme`); shell writes are then refused |
 
 Its log is the place to look when something is unclear:

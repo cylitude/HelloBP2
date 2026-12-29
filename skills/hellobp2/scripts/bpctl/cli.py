@@ -58,7 +58,7 @@ from . import extract as extract_mod
 from .config import account_files, connector_only_in, load_cloudflare_credentials, load_credentials, mask, resolve_live
 from .services import SERVICES, resolve, service_table
 
-VERSION = "2.5.6"
+VERSION = "2.5.7"
 
 # The skill directory: .../skills/hellobp2/, two levels above this module
 # (bpctl/ -> scripts/ -> hellobp2/). Reference files are resolved from here.
@@ -678,10 +678,12 @@ def connector_prompts(server: str) -> list:
     build = ("migration_extract, migration_draft, decide every item from the playbook, migration_check "
              "until it is clean, then migration_preview")
     approve = ("Origins stay where they are and DNS stays on Cloudflare: no cutover. Fix anything the "
-               "preview's preflight lists. Show me what it will create, what may be billed (WAF) and any "
-               "DNS validation records it will add, and ask me once before migration_apply. Then follow "
-               "the run with migration_status (wait_s 45), show me its digest as it changes, and finish "
-               "with migration_verify and migration_report.")
+               "preview's preflight lists. Show me what it will create, what may be billed (WAF), any "
+               "DNS validation records it will add and how long each part will take, and ask me once "
+               "before migration_apply. Then follow the run with migration_status (wait_s 45), show me "
+               "its digest as it changes — tell me when a slow part (certificates, WAF) starts and how "
+               "long it usually takes — and finish with migration_verify and migration_report. When it "
+               "starts, remind me I can ask you for an update at any time.")
     return [
         {"title": "Check the connector",
          "prompt": f"{use} Call hellobp_status and tell me which BytePlus account and Cloudflare token it "
@@ -697,8 +699,9 @@ def connector_prompts(server: str) -> list:
                    f"<host> on Cloudflare because <reason>: {build}, taking <host> out with "
                    f"migration_hold_hosts before the check. {approve}"},
         {"title": "How is it going?",
-         "prompt": f"{use} How is the <zone> migration going? Call migration_status with wait_s 45 and show "
-                   "me its digest. For each failed step, tell me its fix in plain words."},
+         "prompt": f"{use} How is the <zone> migration going? Call migration_status now (wait_s 0) and show "
+                   "me its digest: which part it's in, how long that usually takes, and what's left. For "
+                   "each failed step, tell me its fix in plain words."},
         {"title": "Resume after a failure",
          "prompt": f"{use} Resume the <zone> migration. Don't re-extract or redraft. For each failed step in "
                    "migration_status, tell me its fix in plain words and do the part that's yours; never "
@@ -1137,6 +1140,16 @@ def cmd_migrate(args) -> int:
                           "hint": "not run live yet; `bpctl migrate apply <dir>` previews it"})
         summary = migrate_mod.summarize(plan, state, live=True)
         summary["plan_changed_since_run"] = state.get("plan_sha256") != migrate_mod.plan_digest(plan)
+        # A run records the part it is in and clears it when it ends; one that
+        # was killed leaves it behind, so trust it only for a few hours.
+        import time as _time
+        stage = state.get("stage") or {}
+        running = bool(stage) and _time.time() - stage.get("started", 0) < 3 * 3600
+        try:
+            summary["latest"] = (root / "run" / "apply.log").read_text(encoding="utf-8").splitlines()[-12:]
+        except OSError:
+            pass
+        migrate_mod.with_stage(summary, state, _time.time(), running=running)
         return _emit(summary)
 
     # apply and verify
@@ -1233,6 +1246,8 @@ def cmd_migrate(args) -> int:
             live_state = json.loads((root / "run" / "state.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             live_state = None
+        result["timeline"] = migrate_mod.timeline(plan, live_state)
+        print(f"time: {result['timeline']['say']}", file=sys.stderr, flush=True)
         resume = migrate_mod.resume_scope(plan, live_state)
         if resume:
             # The dry run covers the whole plan; this says what a live run would send.

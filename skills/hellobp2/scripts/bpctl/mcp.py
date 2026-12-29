@@ -120,7 +120,7 @@ Rules:
 9. An assessment is finished only when migration_report has rendered the report from a plan that passed migration_check in this conversation — show that report. Never show, attach or summarise a report from an earlier run or from archive/, and never read the migration folder with the app's own file tools: only with migration_read. If you cannot finish the plan, say how many items are still todo; don't give an assessment of your own instead.
 10. HelloBP moves configuration only. DNS stays on Cloudflare and traffic is not switched: don't recommend or plan a cutover unless the user explicitly asks for one.
 11. Migrate what the playbook maps, with its steps — don't hold it back to be safe. Every proxied host becomes a CDN domain with the origin Cloudflare uses, placeholder and documentation addresses included; hold a host back only for mTLS, Cloudflare Access, a Worker or Pages project, or the user leaving it out — and when the user decides a host stays on Cloudflare, take it out with migration_hold_hosts, never by marking its item alone. Settings with a direct BytePlus field (Always Use HTTPS, TLS versions, HTTP/3, Brotli, IPv6, SSL mode, WebSockets, HSTS) migrate. needs_person is only for a decision the customer must make — name it; on a rule, say what BytePlus can't do. Billing, WAF onboarding, 'not built in this assessment' and checks to do before going live are not reasons: they go in the item's notes, never in its status; migration_check refuses a plan that defers what the playbook maps.
-12. During and after a live run: follow it with migration_status and wait_s (up to 45 seconds a call) and show the user its digest at each change; the run also sends desktop notifications. Every failed step comes with a kind and a fix — pass the fix on in plain words. temporary → preview, then migration_apply with retry_failed. needs_you → tell the user exactly what to do (for example a Cloudflare token permission), wait for them, then preview and retry. plan_bug → fix that field in the plan, check, preview, retry. blocked → it follows an earlier failure; fix that one. made_but_differs → the change was made: never create it again; if what was stored means the same thing, migration_verify clears it. migration_preview also runs a preflight (token permissions, domains already on BytePlus, features switched off): fix what it lists before asking the user for a yes.
+12. When a live run starts, tell the user they can ask you about its progress at any time ("How is it going?", "What's left?", "Why is it taking so long?", "Did anything fail?"), and answer such a question straight away with migration_status and wait_s 0 — the digest, the part it's in and how long that usually takes, and each failure's fix. Before the yes, tell the user how long the run will take (migration_preview's timeline.say): a certificate takes 12–25 minutes and WAF onboarding waits for the CDN domains to deploy, so a run can look idle for long stretches. During and after a live run: follow it with migration_status and wait_s (up to 45 seconds a call) and show the user its digest at each change; when status.stage changes to a slow part, say which part it is and how long it usually takes. The run also sends desktop notifications. Every failed step comes with a kind and a fix — pass the fix on in plain words. temporary → preview, then migration_apply with retry_failed. needs_you → tell the user exactly what to do (for example a Cloudflare token permission), wait for them, then preview and retry. plan_bug → fix that field in the plan, check, preview, retry. blocked → it follows an earlier failure; fix that one. made_but_differs → the change was made: never create it again; if what was stored means the same thing, migration_verify clears it. migration_preview also runs a preflight (token permissions, domains already on BytePlus, features switched off): fix what it lists before asking the user for a yes.
 """
 
 
@@ -556,9 +556,10 @@ TOOLS = [
         "migration_status",
         "Migration progress",
         "Whether the live run is still going, how many steps are done, failed or skipped, the "
-        "problems so far (each with a kind and a fix), the latest progress lines, and a short digest "
-        "to show the user. `wait_s` (up to 45) waits for the next change before answering, so a run "
-        "can be followed in a few calls.",
+        "problems so far (each with a kind and a fix), the latest progress lines, the part of the run "
+        "it is in, and a short digest to show the user. Call it with wait_s 0 whenever the user asks "
+        "how the migration is going, to answer at once; `wait_s` (up to 45) waits for the next change "
+        "before answering, to follow a run in a few calls.",
         {"zone": {"type": "string"},
          "wait_s": {"type": "integer", "description": "seconds to wait for progress before answering (0–45)"}},
         required=("zone",),
@@ -1269,14 +1270,16 @@ class Server:
             result.update(writes_enabled=True, confirm_token=self.confirmations.issue(request),
                           confirm_token_expires_in_s=self.confirmations.ttl,
                           note="Nothing was sent. Show the user what this plan will create (plan.by_action, "
-                               "plan.writes) and the report's not-migrated items, and ask for one explicit "
+                               "plan.writes), the report's not-migrated items, and how long it will take "
+                               "(timeline.say, word for word, and timeline.phases), and ask for one explicit "
                                "yes for the whole plan. Only then call migration_apply with this token.")
             if result.get("resume"):
                 result["note"] = ("Nothing was sent. This plan already has a live run, so the preview's dry run "
                                   "covers steps that won't be sent again: show the user resume.summary and "
                                   "resume.with_retry_failed (will_retry, will_run, writes_by_action) — what the "
                                   "next run will actually send — and ask for one explicit yes. Then call "
-                                  "migration_apply with this token and retry_failed: true.")
+                                  "migration_apply with this token and retry_failed: true. Tell them how long "
+                                  "it will take: timeline.say.")
         return result
 
     def tool_migration_apply(self, args):
@@ -1319,10 +1322,16 @@ class Server:
              "retry_failed": bool(args.get("retry_failed"))}), encoding="utf-8")
         return {"ok": True, "started": True, "zone": root.name, "pid": pid,
                 "steps": len(plan["steps"]), "log": str(run_dir / "apply.log"),
-                "note": "The plan is running on this computer. Nothing is finished yet: follow it with "
-                        "migration_status and wait_s 45, showing the user its digest when it changes, "
-                        "until running is false (certificate waits can take 20 minutes), then "
-                        "migration_report. The run also sends desktop notifications."}
+                "note": "The plan is running on this computer. Nothing is finished yet. First tell the user, "
+                        "in your own words: the migration has started and will take about "
+                        "<timeline.total from the preview>; they can ask you for an update at any time — "
+                        "for example \"How is it going?\", \"What's left?\", \"Why is it taking so long?\" "
+                        "or \"Did anything fail?\" — and they'll also get desktop notifications. Then follow "
+                        "it with migration_status and wait_s 45, showing the user its digest when it "
+                        "changes, until running is false, then migration_report. Whenever the user asks "
+                        "about progress, answer straight away: migration_status with wait_s 0.",
+                "ask_any_time": ["How is it going?", "What's left?", "Why is it taking so long?",
+                                 "Did anything fail?", "What has been created so far?"]}
 
     def tool_migration_status(self, args):
         from . import migrate as migrate_mod
@@ -1364,7 +1373,7 @@ class Server:
             summary["latest"] = (run_dir / "apply.log").read_text(encoding="utf-8").splitlines()[-12:]
         except OSError:
             pass
-        summary["digest"] = _digest(summary)
+        migrate_mod.with_stage(summary, state, time.time(), running=bool(running))
         if not running:
             try:
                 final = json.loads((run_dir / "apply-result.json").read_text(encoding="utf-8"))
@@ -1409,22 +1418,8 @@ STATUS_POLL_S = 2
 
 
 def _digest(summary: dict) -> list:
-    """Three lines an agent can show the user as they are: done, now, next."""
-    counts, total = summary.get("counts") or {}, summary.get("steps") or 0
-    done, failed = counts.get("done", 0), counts.get("failed", 0) + counts.get("skipped", 0)
-    lines = [f"Done: {done} of {total} steps" + (f", {failed} need attention" if failed else "")]
-    latest = [l.strip() for l in summary.get("latest") or [] if l.strip()]
-    if summary.get("running"):
-        lines.append("Now: " + (latest[-1][:160] if latest else "starting"))
-    else:
-        lines.append("Now: the run has finished" if summary.get("steps") else "Now: not running")
-    problems = summary.get("problems") or []
-    first = next((p for p in problems if p.get("kind") == "needs_you"), None) or (problems[0] if problems else None)
-    if first:
-        lines.append(f"Next: step {first.get('id')} ({first.get('kind')}): {first.get('fix', '')}"[:400])
-    elif not summary.get("running"):
-        lines.append("Next: migration_report")
-    return lines
+    from .migrate import digest
+    return digest(summary)
 
 
 def _as_preview(dry_run: dict, destructive: bool) -> dict:

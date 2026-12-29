@@ -478,3 +478,74 @@ def test_after_a_run_the_report_says_configured_not_live(tmp_path):
     md = Path(out["markdown"]).read_text()
     assert "Traffic hasn't moved" in md and "| configured" in md and "live run" not in md
     assert "hosts configured on BytePlus" in Path(out["html"]).read_text()
+
+
+# ── 2.5.7: how long each part takes, said before and during the run ─────────
+
+CERT_STEPS = [
+    {"id": "c1", "stage": "certificates", "service": "certificate", "action": "CreateThing", "body": {}},
+    {"id": "p1", "stage": "policies", "service": "cdn", "action": "CreateServiceTemplate", "body": {}},
+    {"id": "c1-wait", "stage": "certificates", "kind": "wait",
+     "poll": {"service": "certificate", "action": "CertificateGetInstance", "query": {"id": "{{c1.Result.Id}}"}},
+     "until": {"path": "Result.ok", "equals": True}, "interval_s": 1},
+    {"id": "waf-on", "stage": "waf", "service": "waf", "action": "CreateVolcWafServicesByBytePlusCDN",
+     "region": "r", "body": {"Domains": []}},
+    {"id": "w1", "stage": "waf", "service": "waf", "action": "CreateAclRule", "region": "r", "body": {}, "pace_s": 2},
+]
+
+
+def test_the_timeline_follows_the_run_and_names_the_slow_parts(tmp_path):
+    write_plan(tmp_path, CERT_STEPS)
+    t = migrate.timeline(migrate.load_plan(tmp_path))
+    assert [p["phase"] for p in t["parts"]] == [
+        "Certificates: ordered, validation records added", "CDN setup", "Certificates: waiting to be issued",
+        "WAF onboarding", "WAF rules"]
+    assert t["parts"][2]["usually"] == "12–25 min" and t["parts"][3]["slow_because"]
+    assert "isn't stuck" in t["say"] and "Certificates: waiting to be issued" in t["say"]
+    # a resume leaves out what's done
+    state = {"live": True, "steps": {s["id"]: {"status": "done"} for s in CERT_STEPS[:3]}}
+    assert [p["phase"] for p in migrate.timeline(migrate.load_plan(tmp_path), state)["parts"]] == [
+        "WAF onboarding", "WAF rules"]
+
+
+def test_a_live_run_announces_each_part_and_alerts_before_a_slow_one(tmp_path):
+    answers = iter([{"ok": False}, {"ok": True}])
+    bp = FakeBP()
+    real = bp.call
+
+    def call(service, action, payload=None, **kw):
+        if action == "CertificateGetInstance":
+            return Response(ok=True, action=action, service=service, status=200, body={"Result": next(answers)})
+        return real(service, action, payload, **kw)
+    bp.call = call
+    write_plan(tmp_path, CERT_STEPS[:3])
+    logs, alerts = [], []
+    migrate.Runner(tmp_path, migrate.load_plan(tmp_path), bp_client=bp, live=True, log=logs.append,
+                   sleep=lambda _: None, notify=lambda t, m: alerts.append(m)).run()
+    parts = [l for l in logs if l.startswith("── ")]
+    assert len(parts) == 3 and "part 3 of 3" in parts[2] and "usually 12–25 min" in parts[2]
+    assert any("waiting to be issued started" in a and "isn't stuck" in a for a in alerts)
+    assert any("usually 12–25 min" in l and "so far" in l for l in logs), "each poll says how long it usually takes"
+    assert "stage" not in json.loads((tmp_path / "run" / "state.json").read_text()), "cleared at the end"
+
+
+def test_an_assessment_report_says_how_long_the_run_will_take(tmp_path):
+    write_plan(tmp_path, CERT_STEPS, report_items=[])
+    out = report.render(tmp_path)
+    md = Path(out["markdown"]).read_text()
+    assert "## How long the migration will take" in md and "Certificates: waiting to be issued" in md
+    assert "How long the migration will take" in Path(out["html"]).read_text()
+
+
+def test_cli_status_answers_how_is_it_going_like_the_connector(tmp_path, capsys):
+    import time as _t
+    write_plan(tmp_path, [POLICY, LOCK])
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / "state.json").write_text(json.dumps({
+        "live": True, "steps": {"001": {"id": "001", "status": "done"}},
+        "stage": {"phase": "WAF onboarding", "index": 2, "of": 3, "usually": "2–15 min",
+                  "slow_because": ["x"], "started": int(_t.time()) - 300}}))
+    assert main(["migrate", "status", str(tmp_path)]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["running"] and out["stage"]["elapsed_min"] == 5
+    assert out["digest"][0] == "Done: 1 of 2 steps" and "WAF onboarding (part 2 of 3), 5 min in" in out["digest"][1]

@@ -1149,3 +1149,32 @@ Two suggestions from the Doubao agent's own write-up of the migration.
   is pointed at BytePlus. "Live run" is gone from the report.
 
 Read-only on copies; audit log unchanged. 291 tests.
+
+## 27. 2.5.7 — saying how long each part takes (2026-12-29)
+
+A run spent seconds on CDN configuration and most of its time on two waits
+nobody announced, so it looked hung. Measured on the 88-step Doubao run (people's
+waiting taken out): CDN policies and domains for 9 hosts ~20 s; the certificate
+17 min from TXT record to issued; HTTPS and Rules Engine ~15 s; WAF onboarding
+waited minutes for the domains to deploy their new settings (sent earlier, it
+failed); 36 WAF rules ~2 min (~3 s each).
+
+- `timeline` in every preview (and the assessment report): the run's parts in
+  the order they run — a waiting step is always its own part — with how long
+  each usually takes and why. For that plan: 7 parts, 18–48 min; certificate
+  wait 12–25 min, WAF onboarding 2–15 min.
+- The live run logs `── <part> (part i of n): usually …` as each part starts,
+  notifies before a slow one ("… it isn't stuck"), and every poll says how long
+  it has waited and how long it usually takes.
+- `migration_status` carries `stage` and the digest's "Now" line names the part,
+  minutes in and the usual time.
+- Agents are told to say the estimate before the yes and to announce slow parts
+  (connector rule 12, the Migrate prompts, AGENTS.md, /hellobp2:migrate).
+- **Ask any time.** When a run starts, the agent tells the user they can ask
+  for progress whenever they like ("How is it going?", "What's left?", "Why is
+  it taking so long?", "Did anything fail?") and answers at once
+  (`migration_status` wait_s 0). `bpctl migrate status` now gives the same
+  stage and digest as the connector, so Claude Code and terminal agents answer
+  the same way.
+
+296 tests.

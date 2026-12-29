@@ -32,7 +32,7 @@ Otherwise call the script directly — it needs no installation:
 python3 <repo>/skills/hellobp2/scripts/bpctl.py --version
 ```
 
-Expected: `bpctl 2.5.6`. Resolve the path once and reuse it; your working
+Expected: `bpctl 2.5.7`. Resolve the path once and reuse it; your working
 directory is usually the user's project, not this repo.
 
 ## Credentials
@@ -300,8 +300,12 @@ answer:
 6. `bpctl migrate report migration/<zone>` → `report.html`, `report.md`. It
    renders only from a plan that passes the check, and **that report is the
    assessment**: never show an earlier one or write your own summary instead.
-7. One summary, one question: "Run the migration now?"
-8. On yes, one command: the same `bpctl migrate apply … --live`. It runs the
+7. One summary, one question: "Run the migration now?" Include how long it will
+   take: the preview's `timeline.say` (certificates 12–25 min each, WAF
+   onboarding 2–15 min while the domains deploy).
+8. On yes, one command: the same `bpctl migrate apply … --live`, in the
+   background. Tell the user they can ask for progress at any time, and answer
+   with `bpctl migrate status migration/<zone>`. It runs the
    whole plan with readbacks and resumes if interrupted; it writes the final
    report itself. Later, `bpctl migrate verify migration/<zone>` checks for drift.
 9. If anything failed: `bpctl migrate status migration/<zone>` gives each

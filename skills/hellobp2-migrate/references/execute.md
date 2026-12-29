@@ -277,6 +277,12 @@ also runs a **preflight** — the Cloudflare token's permissions, domains alread
 on BytePlus, features switched off for the account, WAF steps without a region
 — and a live run refuses to start until it is clean.
 
+The preview also returns `timeline`: the run's parts in order, how long each
+usually takes and why (a certificate 12–25 min; WAF onboarding waits for the
+CDN domains to deploy, 2–15 min). Tell the user `timeline.say` before asking
+for the yes, and during the run say when a slow part starts (`stage` in
+status) — otherwise a long wait looks like a hang.
+
 On a plan that already has a live run, the preview adds `resume`: what the
 next live run will actually send (`with_retry_failed`: will_retry, will_run,
 will_recheck, writes_by_action). Show the user that, not the whole plan.

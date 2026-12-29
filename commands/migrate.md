@@ -23,7 +23,13 @@ Follow the skill's "The run" section exactly:
    with `bpctl migrate report migration/<zone>` — without asking questions the
    skill's defaults answer.
 3. Checkpoint 2: one short summary and one question: "Run the migration now?"
+   The summary includes how long it will take: the preview's `timeline.say`
+   (a certificate 12–25 min, WAF onboarding 2–15 min while the domains deploy).
 4. On yes: one `bpctl migrate apply migration/<zone> --config … --live`, in the
-   background. Nothing else live.
-5. Finish with `report.html` and a few lines: live, approximate, not migrated
+   background. Nothing else live. Tell the user they can ask for an update at
+   any time ("How is it going?", "What's left?", "Did anything fail?") and
+   answer with `bpctl migrate status migration/<zone>`. While it runs, tell the user when a slow part
+   starts (the log's `── <part>: usually …` lines), so a long wait doesn't look
+   like a hang.
+5. Finish with `report.html` and a few lines: configured on BytePlus, approximate, not migrated
    and why, and what is left for the user.
