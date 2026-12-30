@@ -252,7 +252,7 @@ handles itself; the rest is one action for you.
    Cloudflare's dashboard (DNS → Records), or ask the agent (a connector needs
    `--allow-destructive` for deletes).
 3. **Set the connector back to preview-only**: remove `--allow-live`.
-4. **Revoke tokens you no longer need**, in Cloudflare and BytePlus.
+4. **Lock the account again and revoke tokens you no longer need**, in Cloudflare and BytePlus: [CREDENTIALS.md](CREDENTIALS.md) §5 and §7.
 5. **Later:** **Check and report** again shows anything changed on BytePlus
    since the run (drift). To remove everything the migration created:
    `/hellobp2:teardown example.com acme` in Claude Code, which asks once, with

@@ -25,8 +25,9 @@ certificate?", "block these IPs on the WAF".
    ```bash
    bpctl setup acme
    ```
-   BytePlus Access Key + Secret Key, and a Cloudflare token that can **read the
-   zone and edit its DNS** (for certificate validation). Then check them:
+   BytePlus Access Key + Secret Key (an IAM user's, not the main account's), and a
+   Cloudflare token that can **read the zone and edit its DNS** (for certificate
+   validation): see [security best practices](CREDENTIALS.md#2-create-the-credentials). Then check them:
    `bpctl setup --check acme --zone example.com`.
 3. **Connect the agent.**
    - **Claude Code:** start a new session; the installer added the plugin.
@@ -279,6 +280,10 @@ flowchart LR
 - **Credentials never reach the chat or a command line.** The operator types
   them once in `bpctl setup`, and they stay on that machine (on macOS,
   Cloudflare tokens go in the Keychain). Each customer gets its own named account.
+- **Least privilege, locked at rest.** Use a BytePlus IAM user limited to CDN,
+  WAF and Certificate Center, and a Cloudflare user token for one zone. Keep
+  the account locked between migrations. The steps, command by command, are in
+  **[CREDENTIALS.md](CREDENTIALS.md)**.
 
 ## Set up — any agent
 
@@ -499,7 +504,7 @@ full list: [what HelloBP doesn't migrate](#what-hellobp-doesnt-migrate).
 - **[MIGRATION-GUIDE.md](MIGRATION-GUIDE.md)**: running a migration, start to finish, and what to do when a step fails
 - **[DOUBAO.md](DOUBAO.md)**: HelloBP in Doubao Work, connector form field by field
 - **[GETTING-STARTED.md](GETTING-STARTED.md)**: the full manual
-- **[CREDENTIALS.md](CREDENTIALS.md)**: working across several customers, and handing credentials to an agent safely
+- **[CREDENTIALS.md](CREDENTIALS.md)**: security best practices: least-privilege keys and tokens, where they're kept, locking an account between migrations, several customers, retiring an account, and what to do if one leaks
 - **[TESTING.md](TESTING.md)**: how it was tested, live
 - **[AGENTS.md](AGENTS.md)**: the instructions any agent reads
 
