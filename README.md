@@ -170,6 +170,49 @@ allow rule Cloudflare didn't have, or switches on bot classification, and it
 lists exactly what to fix. The agent only does the mapping, and keeps fixing
 until the check is clean, so a weaker model can't silently drop config.
 
+### Model choice matters, to a point
+
+The code makes the migration **safe** with any model. The model still shapes
+how **good** the mapping is.
+
+| Fixed in code, whatever the model | Still depends on the model |
+|---|---|
+| Reading the whole zone, the same ~70 reads every time | Picking the closest BytePlus field for each feature |
+| Refusing a plan that leaves out a rule, setting or product | Telling a 1:1 match from an approximation, and saying how it differs |
+| Refusing a WAF allow rule or bot switch Cloudflare didn't have | Rebuilding a rule's logic: regex, header and country conditions, rule order |
+| Running only the plan that was previewed, reading every object back | Keeping a host's rules in its delivery policy, using the Rules Engine only when needed |
+| Report layout, statuses and reasons | How many check-and-fix rounds it takes, so time and cost |
+
+The checker sees **whether** every feature is accounted for and whether a
+payload is well formed. It can't see whether a well-formed rule means the same
+thing as the Cloudflare one. A smaller model is more likely to give up on a
+feature that could have been approximated, to approximate it less faithfully,
+or to need more rounds before the check is clean.
+
+**In HelloBP's own tests** (a synthetic Enterprise zone with 77 graded
+features, read-only):
+
+| Model | Left out of the report | As expected | Partly right | Different |
+|---|---|---|---|---|
+| Claude Opus (two runs: CLI and connector) | 0 | 63–67 | 10–13 | 0–1 |
+| Claude Haiku | 1 | 67 | 6 | 3 |
+| Claude Haiku, before the checker caught changed settings | 13 | 55 | 9 | 0 |
+
+The Opus runs used an earlier HelloBP version. "Partly right" means one part
+of a feature (one host, say) got a different status. Haiku's three "different" rows are judgement calls the checker can't
+see: two redirects it gave up on that the Rules Engine can carry, and Regional
+Services reported as migrated although BytePlus has no equivalent. The last
+row is why the checker now holds every changed zone setting to the report: a
+weaker model left 13 features out, and nothing flagged it.
+
+**Recommendation:** run the assessment and the plan with the strongest model
+the agent offers (for example Claude Opus or Sonnet, or the top model in Doubao
+Work, Codex or Cursor). A smaller model is fine for `status`, `report`, `verify`
+and `teardown`, which are mostly code. Whatever the model, read the report's
+**Approximate** and **Not migrated** sections before approving. If many items
+say "needs a person", run the assessment again with a stronger model before
+handing it to one.
+
 ## What the customer gets
 
 `migration/example.com/report.html`, plus the same report in `report.md` for a
