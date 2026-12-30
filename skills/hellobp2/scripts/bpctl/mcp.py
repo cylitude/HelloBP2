@@ -743,10 +743,13 @@ class Server:
                 "start again from migration_extract. No tool runs until then.")
 
     def _result(self, payload: dict) -> dict:
-        text = json.dumps(guard.strip_private_keys(payload), indent=2, ensure_ascii=False, default=str)
+        # Both copies an MCP client may keep (the text and the structured result)
+        # go through strip_private_keys: either one lands in the transcript.
+        shown = guard.strip_private_keys(payload)
+        text = json.dumps(shown, indent=2, ensure_ascii=False, default=str)
         result = {"content": [{"type": "text", "text": text}], "isError": not payload.get("ok", True)}
         if self.protocol >= "2025-06-18":
-            result["structuredContent"] = payload
+            result["structuredContent"] = shown
         return result
 
     # ── Tools ────────────────────────────────────────────────────────────────

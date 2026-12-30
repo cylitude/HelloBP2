@@ -467,6 +467,17 @@ def test_output_never_shows_a_private_key():
     assert resp["Result"]["content"][0]["ssl"]["certificate"]["private_key"] == pem  # input untouched
 
 
+def test_mcp_results_never_carry_a_private_key(tmp_path):
+    # Both the text and structuredContent end up in the client's transcript.
+    server = mcp.Server(work_dir=str(tmp_path / "work"))
+    server.protocol = "2025-06-18"
+    pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----\n"
+    result = server._result({"ok": True, "response": {"Result": {"private_key": pem, "csr": "keep-me"}}})
+    raw = json.dumps(result)
+    assert "MIIEow" not in raw and "PRIVATE KEY-----" not in raw
+    assert result["structuredContent"]["response"]["Result"]["csr"] == "keep-me"
+
+
 # ── MCP migrations ───────────────────────────────────────────────────────────
 
 ZONE = "example.com"
