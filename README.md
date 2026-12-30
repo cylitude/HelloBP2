@@ -83,60 +83,10 @@ work, and the **operator** holds the keys and the approvals. The agent sits on
 top and does the one thing that needs judgement: mapping Cloudflare features
 to BytePlus.
 
-```mermaid
-flowchart TB
-    OP(["Operator<br/>partner engineer or customer team"])
-
-    subgraph AGENTS["Agent — pick one route"]
-        direction LR
-        CC["Claude Code<br/>plugin · slash commands<br/>approval hook"]
-        TA["Codex · Cursor · Gemini CLI<br/>shell + AGENTS.md"]
-        MA["Doubao Work · Claude Desktop<br/>MCP connector, 20 tools"]
-        CC ~~~ TA ~~~ MA
-    end
-
-    subgraph HBP["HelloBP — on the operator's machine"]
-        direction TB
-        subgraph KN["Knowledge: two skills"]
-            direction LR
-            S1["hellobp2<br/>BytePlus APIs, gotchas,<br/>267-action catalog"]
-            S2["hellobp2-migrate<br/>extract · mapping · plan<br/>certificates · WAF"]
-            S1 ~~~ S2
-        end
-        subgraph ENG["Engine: bpctl, one core for CLI and MCP"]
-            direction LR
-            EX["extract<br/>~70 Cloudflare reads"]
-            CK["check<br/>nothing dropped,<br/>nothing widened"]
-            RN["runner<br/>preview · apply · wait<br/>retry · read back · resume"]
-            RP["verify · report<br/>report.html / .md"]
-            EX ~~~ CK ~~~ RN ~~~ RP
-        end
-        subgraph GD["Guard: under every call"]
-            direction LR
-            SG["request signing<br/>checked against the SDK"]
-            WP["write policy<br/>preview by default · locks<br/>destructive opt-in"]
-            AU["audit log · secrets and<br/>private keys never shown"]
-            SG ~~~ WP ~~~ AU
-        end
-        subgraph ST["Local state"]
-            direction LR
-            AC[("~/.hellobp<br/>accounts · Keychain tokens<br/>audit.jsonl")]
-            MF[("migration/&lt;zone&gt;/<br/>inventory · plan · run · report")]
-            AC ~~~ MF
-        end
-    end
-
-    CFA[("Cloudflare API<br/>reads + certificate TXT records")]
-    BPA[("BytePlus OpenAPI<br/>CDN · WAF · Certificates · DNS · GTM")]
-
-    OP -- "types secrets once,<br/>approves once" --> AGENTS
-    AGENTS -- "reads the playbooks" --> KN
-    AGENTS -- "runs commands / calls tools" --> ENG
-    ENG --> GD
-    ENG <--> ST
-    GD -- "signed, policy-checked" --> BPA
-    GD -- "bearer token, never on a command line" --> CFA
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
+  <img alt="HelloBP architecture: three agent routes drive one bpctl engine (knowledge, engine, guard, local state) that calls the Cloudflare and BytePlus APIs" src="docs/images/architecture-light.svg" width="100%">
+</picture>
 
 | Layer | What it is | Why it's there |
 |---|---|---|
@@ -196,21 +146,10 @@ approved. Everything a migration produces stays in its folder:
 
 ## How a migration runs
 
-```mermaid
-flowchart TB
-    CF[("Cloudflare zone<br/>DNS, settings, rules, WAF")]
-    subgraph PLAN["Plan — nothing is changed"]
-        direction LR
-        E["1 · Extract<br/>whole zone, in code"] --> P["2 · Plan<br/>the agent maps each feature"] --> K["3 · Check<br/>nothing dropped, nothing widened"] --> V["4 · Preview<br/>every change, dry run"]
-    end
-    A{{"Operator approves — once"}}
-    subgraph RUN["Run"]
-        direction LR
-        X["5 · Apply<br/>policies, domains, certificates,<br/>Rules Engine, WAF"] --> C["6 · Verify<br/>read back policies and rules"] --> R[["report.html<br/>report.md"]]
-    end
-    BP[("BytePlus account")]
-    CF --> PLAN --> A --> RUN --> BP
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/migration-flow-dark.svg">
+  <img alt="How a migration runs: ready, extract, map, check, preview, approve once, apply, report" src="docs/images/migration-flow-light.svg" width="100%">
+</picture>
 
 There are two checkpoints and nothing in between:
 
@@ -338,27 +277,10 @@ which of these a given zone uses, before anything is created.
 
 ## Safe by default
 
-```mermaid
-flowchart TB
-    W["A change"] --> L{"Account or token<br/>locked read-only?"}
-    L -- yes --> NO1["Refused"]
-    L -- no --> RT{"Route"}
-    RT -- "CLI" --> CO{"CLI locked to<br/>the connector?"}
-    CO -- yes --> NO1
-    CO -- no --> D{"--live?"}
-    D -- no --> SIM["Preview only<br/>nothing sent"]
-    D -- yes --> H{{"Operator approves<br/>in Claude Code's prompt"}}
-    RT -- "MCP connector" --> AL{"Started with<br/>--allow-live?"}
-    AL -- no --> SIM
-    AL -- yes --> PV["Preview +<br/>one-time confirm token"]
-    PV --> Y{{"Operator says yes<br/>in the chat"}}
-    H -- approve --> DS{"A delete in a plan or<br/>over MCP: --allow-destructive?"}
-    Y -- yes --> DS
-    H -- decline --> NO2["Not sent"]
-    DS -- "yes, or not a delete" --> RUN["Sent, signed"]
-    DS -- no --> NO1
-    RUN --> LOG[("Audit log<br/>secrets redacted")]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/safety-dark.svg">
+  <img alt="Safe by default: read-only locks, route-specific approval gates for the CLI and the MCP connector, exact-plan and delete opt-in, then signed and logged" src="docs/images/safety-light.svg" width="100%">
+</picture>
 
 - **Every write is a preview** until `--live` is passed. Unknown actions are
   treated as writes.

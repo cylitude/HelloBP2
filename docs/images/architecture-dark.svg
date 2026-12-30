@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="860" viewBox="0 0 1200 860"><defs><marker id="ah-3fb950" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3fb950"/></marker><marker id="ah-4493f8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4493f8"/></marker><marker id="ah-9198a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9198a1"/></marker><marker id="ah-a371f7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#a371f7"/></marker><marker id="ah-f778ba" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f778ba"/></marker></defs><rect width="100%" height="100%" rx="14" fill="#0d1117"/>
+<text x="40" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#e6edf3" text-anchor="start">HelloBP architecture</text>
+<text x="40" y="70" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#9198a1" text-anchor="start">One engine on the operator&#x27;s machine, three ways for an agent to drive it</text>
+<rect x="390" y="92" width="420" height="58" rx="29" fill="#2e1524" stroke="#f778ba" stroke-width="1.5"/>
+<text x="600" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="650" fill="#f778ba" text-anchor="middle">Operator — partner engineer or customer team</text>
+<text x="600" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1" text-anchor="middle">types secrets once in bpctl setup · approves each migration once</text>
+<line x1="600" y1="150" x2="600" y2="182" stroke="#f778ba" stroke-width="1.6" marker-end="url(#ah-f778ba)"/>
+<rect x="40" y="186" width="1120" height="132" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
+<text x="56" y="212" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#a371f7" text-anchor="start">AGENT</text>
+<text x="110.0" y="212" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1" text-anchor="start">pick one route — same results</text>
+<rect x="56" y="222" width="350" height="82" rx="10" fill="#21163a" stroke="#a371f7" stroke-width="1.4"/>
+<text x="70" y="247" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="650" fill="#a371f7" text-anchor="start">Claude Code</text>
+<text x="70" y="268.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">plugin · /hellobp2 slash commands</text>
+<text x="70" y="285.25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">approval hook on every live change</text>
+<rect x="421" y="222" width="350" height="82" rx="10" fill="#21163a" stroke="#a371f7" stroke-width="1.4"/>
+<text x="435" y="247" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="650" fill="#a371f7" text-anchor="start">Codex · Cursor · Gemini CLI</text>
+<text x="435" y="268.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">reads AGENTS.md</text>
+<text x="435" y="285.25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">runs bpctl in a shell</text>
+<rect x="786" y="222" width="350" height="82" rx="10" fill="#21163a" stroke="#a371f7" stroke-width="1.4"/>
+<text x="800" y="247" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="650" fill="#a371f7" text-anchor="start">Doubao Work · Claude Desktop</text>
+<text x="800" y="268.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">MCP connector, 20 tools</text>
+<text x="800" y="285.25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">skills served via hellobp_reference</text>
+<line x1="330" y1="318" x2="330" y2="368" stroke="#a371f7" stroke-width="1.6" marker-end="url(#ah-a371f7)"/>
+<text x="340" y="348" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1" text-anchor="start">reads the playbooks</text>
+<line x1="760" y1="318" x2="760" y2="368" stroke="#a371f7" stroke-width="1.6" marker-end="url(#ah-a371f7)"/>
+<text x="770" y="348" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1" text-anchor="start">runs commands / calls tools</text>
+<rect x="40" y="372" width="1120" height="360" rx="14" fill="none" stroke="#30363d" stroke-width="1.4" stroke-dasharray="6 5"/>
+<text x="56" y="396" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#9198a1" text-anchor="start">HELLOBP — ON THE OPERATOR&#x27;S MACHINE</text>
+<rect x="56" y="410" width="250" height="306" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
+<text x="72" y="436" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#f0883e" text-anchor="start">KNOWLEDGE</text>
+<rect x="70" y="448" width="222" height="116" rx="10" fill="#2d1d0e" stroke="#f0883e" stroke-width="1.4"/>
+<text x="84" y="473" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="650" fill="#f0883e" text-anchor="start">hellobp2</text>
+<text x="84" y="494.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">BytePlus CDN, WAF, DNS,</text>
+<text x="84" y="511.25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">GTM, Certificates</text>
+<text x="84" y="528.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">gotchas from live tests</text>
+<text x="84" y="545.75" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">267-action catalog</text>
+<rect x="70" y="578" width="222" height="124" rx="10" fill="#2d1d0e" stroke="#f0883e" stroke-width="1.4"/>
+<text x="84" y="603" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="650" fill="#f0883e" text-anchor="start">hellobp2-migrate</text>
+<text x="84" y="624.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">Cloudflare → BytePlus</text>
+<text x="84" y="641.25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">mapping, feature by feature</text>
+<text x="84" y="658.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">plan format · certificates</text>
+<text x="84" y="675.75" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">WAF · teardown</text>
+<rect x="320" y="410" width="580" height="160" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
+<text x="336" y="436" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#4493f8" text-anchor="start">ENGINE</text>
+<text x="398.8" y="436" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1" text-anchor="start">bpctl — one core for the CLI and the connector</text>
+<rect x="334" y="448" width="126" height="104" rx="10" fill="#0c2340" stroke="#4493f8" stroke-width="1.4"/>
+<text x="348" y="473" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="650" fill="#4493f8" text-anchor="start">extract</text>
+<text x="348" y="494.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#e6edf3" text-anchor="start">~70 Cloudflare</text>
+<text x="348" y="509.87" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#e6edf3" text-anchor="start">reads, in code</text>
+<line x1="461" y1="500" x2="473" y2="500" stroke="#4493f8" stroke-width="1.6" marker-end="url(#ah-4493f8)"/>
+<rect x="474" y="448" width="126" height="104" rx="10" fill="#0c2340" stroke="#4493f8" stroke-width="1.4"/>
+<text x="488" y="473" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="650" fill="#4493f8" text-anchor="start">check</text>
+<text x="488" y="494.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#e6edf3" text-anchor="start">nothing dropped,</text>
+<text x="488" y="509.87" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#e6edf3" text-anchor="start">nothing widened</text>
+<line x1="601" y1="500" x2="613" y2="500" stroke="#4493f8" stroke-width="1.6" marker-end="url(#ah-4493f8)"/>
+<rect x="614" y="448" width="126" height="104" rx="10" fill="#0c2340" stroke="#4493f8" stroke-width="1.4"/>
+<text x="628" y="473" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="650" fill="#4493f8" text-anchor="start">run</text>
+<text x="628" y="494.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#e6edf3" text-anchor="start">preview · apply</text>
+<text x="628" y="509.87" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#e6edf3" text-anchor="start">read back · resume</text>
+<line x1="741" y1="500" x2="753" y2="500" stroke="#4493f8" stroke-width="1.6" marker-end="url(#ah-4493f8)"/>
+<rect x="754" y="448" width="126" height="104" rx="10" fill="#0c2340" stroke="#4493f8" stroke-width="1.4"/>
+<text x="768" y="473" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="650" fill="#4493f8" text-anchor="start">report</text>
+<text x="768" y="494.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#e6edf3" text-anchor="start">verify, then</text>
+<text x="768" y="509.87" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#e6edf3" text-anchor="start">report.html / .md</text>
+<rect x="320" y="584" width="580" height="132" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
+<text x="336" y="610" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#3fb950" text-anchor="start">GUARD</text>
+<text x="390.0" y="610" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1" text-anchor="start">under every call, whichever route</text>
+<rect x="334" y="620" width="178" height="82" rx="10" fill="#0f2a17" stroke="#3fb950" stroke-width="1.4"/>
+<text x="348" y="645" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="650" fill="#3fb950" text-anchor="start">signing</text>
+<text x="348" y="666.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#e6edf3" text-anchor="start">checked byte for byte</text>
+<text x="348" y="681.87" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#e6edf3" text-anchor="start">against the official SDK</text>
+<rect x="522" y="620" width="178" height="82" rx="10" fill="#0f2a17" stroke="#3fb950" stroke-width="1.4"/>
+<text x="536" y="645" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="650" fill="#3fb950" text-anchor="start">write policy</text>
+<text x="536" y="666.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#e6edf3" text-anchor="start">preview by default · locks</text>
+<text x="536" y="681.87" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#e6edf3" text-anchor="start">deletes need opt-in</text>
+<rect x="710" y="620" width="178" height="82" rx="10" fill="#0f2a17" stroke="#3fb950" stroke-width="1.4"/>
+<text x="724" y="645" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="650" fill="#3fb950" text-anchor="start">audit &amp; redaction</text>
+<text x="724" y="666.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#e6edf3" text-anchor="start">every live write logged</text>
+<text x="724" y="681.87" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#e6edf3" text-anchor="start">no secrets, no private keys</text>
+<line x1="610" y1="570" x2="610" y2="584" stroke="#4493f8" stroke-width="1.6" marker-end="url(#ah-4493f8)"/>
+<rect x="914" y="410" width="230" height="306" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
+<text x="930" y="436" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#9198a1" text-anchor="start">LOCAL STATE</text>
+<rect x="928" y="448" width="202" height="116" rx="10" fill="#161b22" stroke="#9198a1" stroke-width="1.4"/>
+<text x="942" y="473" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="650" fill="#9198a1" text-anchor="start">~/.hellobp</text>
+<text x="942" y="494.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">named accounts</text>
+<text x="942" y="511.25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">Cloudflare tokens in</text>
+<text x="942" y="528.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">the macOS Keychain</text>
+<text x="942" y="545.75" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">audit.jsonl</text>
+<rect x="928" y="578" width="202" height="124" rx="10" fill="#161b22" stroke="#9198a1" stroke-width="1.4"/>
+<text x="942" y="603" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="650" fill="#9198a1" text-anchor="start">migration/&lt;zone&gt;/</text>
+<text x="942" y="624.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">inventory · coverage</text>
+<text x="942" y="641.25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">plan · run state</text>
+<text x="942" y="658.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">report.html / .md</text>
+<text x="942" y="675.75" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#e6edf3" text-anchor="start">resumes from here</text>
+<line x1="900" y1="500" x2="914" y2="500" stroke="#9198a1" stroke-width="1.6" marker-end="url(#ah-9198a1)"/>
+<line x1="914" y1="520" x2="900" y2="520" stroke="#9198a1" stroke-width="1.6" marker-end="url(#ah-9198a1)"/>
+<line x1="470" y1="716" x2="470" y2="772" stroke="#3fb950" stroke-width="1.6" marker-end="url(#ah-3fb950)"/>
+<text x="480" y="752" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1" text-anchor="start">bearer token, never on a command line</text>
+<line x1="750" y1="716" x2="750" y2="772" stroke="#3fb950" stroke-width="1.6" marker-end="url(#ah-3fb950)"/>
+<text x="760" y="752" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1" text-anchor="start">signed, policy-checked</text>
+<rect x="300" y="776" width="300" height="64" rx="10" fill="#2b1a0c" stroke="#ff8c42" stroke-width="1.4"/>
+<text x="314" y="801" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="650" fill="#ff8c42" text-anchor="start">Cloudflare API</text>
+<text x="314" y="822.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#e6edf3" text-anchor="start">reads the zone · adds certificate TXT records</text>
+<rect x="620" y="776" width="300" height="64" rx="10" fill="#0f1f3d" stroke="#5c9bff" stroke-width="1.4"/>
+<text x="634" y="801" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="650" fill="#5c9bff" text-anchor="start">BytePlus OpenAPI</text>
+<text x="634" y="822.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#e6edf3" text-anchor="start">CDN · WAF · Certificates · DNS · GTM</text>
+</svg>
