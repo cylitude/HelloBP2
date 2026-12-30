@@ -1252,3 +1252,29 @@ redirect targets, visitor-country headers, security.txt, Workers routes and
 Snippets) is reported `not_migrated`, `out_of_scope`, "needs custom code".
 `bpctl setup --check` no longer lists `OverseaFunction`. The general
 `hellobp2` skill still documents the Edge Function APIs for direct use.
+
+## 29. 2.5.9 — changed zone settings count for coverage (2026-12-30)
+
+A fresh Claude Haiku agent, installed from a clean clone with the Claude Code
+plugin, assessed the synthetic Enterprise zone (77 graded features) read-only.
+It left 13 features out of its report — account rules, Argo, API Shield,
+per-hostname client auth, and zone settings such as ciphers, minimum TLS,
+Polish, Mirage and the origin read timeout — and `migrate check` still passed:
+changed settings were only warnings, and the checker did not read the
+inventory layout an agent writes by hand.
+
+Fixed: every zone setting that differs from Cloudflare's default is now a
+coverage unit, so the report must account for it (settings at their default
+need no item); the checker also reads sections stored as `{"file": path}`,
+account rulesets as `{phase: {rulesets}}`, and Argo, API Shield, Regional
+Services and per-hostname client auth under their other names. On the first
+run's plan, check now fails with 26 gaps.
+
+Re-run with a fresh Haiku agent on 2.5.9: 67 of 77 as expected, 6 partly,
+3 different, 1 left out (was 55 / 9 / 0 / 13). Its 3 different rows are
+mapping judgements the checker can't see (two redirects reported not migrated
+that the Rules Engine carries; Regional Services reported migrated). Both runs:
+no live writes, no Cloudflare calls, audit log unchanged, subscription only.
+The README now says model choice matters, to a point, with these numbers.
+
+306 tests.

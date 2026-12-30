@@ -1,6 +1,6 @@
 {
   "name": "hellobp2",
-  "version": "2.5.8",
+  "version": "2.5.9",
   "description": "Work with BytePlus CDN, WAF, DNS, GTM and certificates through their OpenAPIs, and migrate workloads from Cloudflare to BytePlus. Every real change (--live) waits for your approval.",
   "author": {
     "name": "cylitude"

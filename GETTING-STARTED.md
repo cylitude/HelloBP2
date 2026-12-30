@@ -145,7 +145,7 @@ removes the symlinks; it never touches your checkout.
 bpctl --version
 ```
 
-Expected: `bpctl 2.5.8`
+Expected: `bpctl 2.5.9`
 
 If you get `command not found`, `~/.local/bin` is not on your PATH — the
 installer prints the exact line to add. You can bypass PATH entirely at any
