@@ -13,8 +13,11 @@ Everything in this stage is a read. Every later stage works from
 
 **`coverage.json`** lists each thing in the extract the report must account
 for — every ruleset rule (zone and account), page rule, IP / User-Agent /
-lockdown rule, proxied host, product in use, managed header and section that
-could not be read — with the `ref` to cite in `cloudflare_refs`.
+lockdown rule, proxied host, product in use, managed header, zone setting
+changed from Cloudflare's default (minimum TLS, ciphers, Polish, origin read
+timeout…) and section that could not be read — with the `ref` to cite in
+`cloudflare_refs`. A changed setting with no BytePlus equivalent still needs
+an item: `not_migrated`, with the reason.
 
 ## 1. Check the token
 

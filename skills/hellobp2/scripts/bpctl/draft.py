@@ -133,8 +133,9 @@ def draft(root: Path) -> dict:
         if hint:
             item["playbook"] = hint
         items.append(item)
+    unit_refs = {u["ref"] for u in units}
     for name, value in settings.items():
-        if name in SETTINGS and _truthy(value):
+        if name in SETTINGS and _truthy(value) and name not in unit_refs:
             items.append({"ref": name, "feature": f"Zone setting {name} = {json.dumps(value)}",
                           "status": TODO, "cloudflare_refs": [name], "byteplus": "", "why": "", "steps": []})
     for item in items:

@@ -5,7 +5,8 @@ depend on how good the agent is.
 `bpctl migrate check <dir>` (and every preview, which runs it first) answers:
 
 * **Nothing silently dropped.** Every rule, access rule, page rule, proxied
-  host, product in use and unreadable section in the Cloudflare extract
+  host, product in use, zone setting changed from Cloudflare's default and
+  unreadable section in the Cloudflare extract
   (`coverage.json`, derived from `inventory.json` and `raw/`) is cited by some
   report item's `cloudflare_refs`.
 * **Every item traced and sound.** Each report item names its Cloudflare
@@ -66,7 +67,8 @@ FLAG_SECTIONS = {
                                     if r.get(k) not in (None, False, "allow", "disabled")),
     "dnssec": lambda r: r.get("status") in ("active", "pending"),
     "email_routing": lambda r: bool(r.get("enabled")),
-    "origin_tls_client_auth": lambda r: bool(r.get("enabled")),
+    "origin_tls_client_auth": lambda r: bool(r.get("enabled") or (r.get("zone") or {}).get("enabled") or any(
+        isinstance(h, dict) and h.get("enabled") for h in r.get("hostnames") or [])),
     "leaked_credential_checks": lambda r: bool(r.get("enabled")),
     "security_txt": lambda r: bool(r.get("enabled")),
     "page_shield": lambda r: bool(r.get("enabled")),
@@ -76,7 +78,41 @@ FLAG_SECTIONS = {
     "url_normalization": lambda r: r.get("type") not in (None, "cloudflare") or r.get("scope") not in (None, "incoming"),
     "zaraz": lambda r: bool(r.get("tools")),
     "api_gateway_operations": lambda r: bool(r),
+    # Shapes an agent-written inventory may use instead of the extract's.
+    "argo": lambda r: any(isinstance(v, dict) and v.get("value") == "on" for v in r.values()),
+    "api_shield": lambda r: bool(r.get("operations_total") or r.get("operations")
+                                 or (r.get("configuration") or {}).get("auth_id_characteristics")),
 }
+# The same section under another name in an agent-written inventory.
+SECTION_ALIASES = {"regional_hostnames": ("regional_services",), "settings": ("zone_settings",)}
+# Cloudflare's default for each zone setting. A setting whose value differs
+# is something the customer chose, so the report must account for it like a
+# rule; settings not listed here only warn (see SETTINGS).
+SETTING_DEFAULTS = {
+    "always_use_https": "off", "automatic_https_rewrites": "on", "brotli": "on", "browser_cache_ttl": 14400,
+    "browser_check": "on", "cache_level": "aggressive", "challenge_ttl": 1800, "ciphers": [],
+    "development_mode": "off", "early_hints": "off", "email_obfuscation": "on", "hotlink_protection": "off",
+    "image_resizing": "off", "ip_geolocation": "on", "ipv6": "on", "max_upload": 100, "min_tls_version": "1.0",
+    "mirage": "off", "opportunistic_encryption": "on", "opportunistic_onion": "on",
+    "origin_error_page_pass_thru": "off", "origin_max_http_version": "2", "polish": "off",
+    "prefetch_preload": "off", "proxy_read_timeout": "100", "pseudo_ipv4": "off", "response_buffering": "off",
+    "rocket_loader": "off", "security_level": "medium", "server_side_exclude": "on",
+    "sort_query_string_for_cache": "off", "tls_1_3": "on", "tls_client_auth": "off",
+    "true_client_ip_header": "off", "webp": "off", "websockets": "on", "0rtt": "off", "always_online": "off",
+    "h2_prioritization": "off", "fonts": "off", "cname_flattening": "flatten_at_root",
+}
+
+
+def _differs(setting: str, value) -> bool:
+    if setting == "security_header":
+        return bool(((value or {}).get("strict_transport_security") or {}).get("enabled")) \
+            if isinstance(value, dict) else False
+    if setting == "nel":
+        return bool(value.get("enabled")) if isinstance(value, dict) else False
+    if setting not in SETTING_DEFAULTS or value is None:
+        return False
+    return json.dumps(value, sort_keys=True) != json.dumps(SETTING_DEFAULTS[setting], sort_keys=True) and \
+        str(value) != str(SETTING_DEFAULTS[setting])
 # Settings a report should mention when they differ from "off" — warnings only.
 SETTINGS = ["always_use_https", "min_tls_version", "security_header", "http3", "0rtt", "brotli",
             "websockets", "ipv6", "browser_cache_ttl", "cache_level", "development_mode",
@@ -104,6 +140,13 @@ def _unwrap(value):
 
 def section(root: Path, inv: dict, key: str):
     value = inv.get(key)
+    if value is None:
+        for alias in SECTION_ALIASES.get(key, ()):
+            if inv.get(alias) is not None:
+                value = inv[alias]
+                break
+    if isinstance(value, dict) and isinstance(value.get("file"), str) and set(value) <= {"file", "by_id", "note"}:
+        value = value["file"]
     if isinstance(value, str) and value.endswith(".json"):
         path = (root / value).resolve()
         if root.resolve() not in path.parents or not path.is_file():
@@ -160,6 +203,8 @@ def coverage_units(root: Path) -> list:
     acct = section(root, inv, "account_rulesets")
     if isinstance(acct, dict):
         for phase, executed in acct.items():
+            if isinstance(executed, dict) and isinstance(executed.get("rulesets"), dict):
+                executed = [section(root, {"x": p}, "x") for p in executed["rulesets"].values()]
             for entry in executed if isinstance(executed, list) else []:
                 ruleset = entry.get("ruleset") if isinstance(entry, dict) and "ruleset" in entry else entry
                 for rule in _rules(ruleset):
@@ -203,6 +248,14 @@ def coverage_units(root: Path) -> list:
     if isinstance(certs, list) and certs:
         add("client_certificates", "product", f"mTLS: {len(certs)} client certificate(s)",
             aliases=("mtls",), key="client_certificates")
+
+    # Zone settings the customer changed from Cloudflare's default.
+    for setting, value in sorted(_settings(root, inv).items()):
+        if _differs(setting, value):
+            shown = json.dumps(value) if not isinstance(value, str) else value
+            add(setting, "setting", f"zone setting {setting} = {shown[:60]} "
+                f"(Cloudflare default {json.dumps(SETTING_DEFAULTS.get(setting, 'off'))})",
+                aliases=(setting.replace("_", " "), f"zone_settings.{setting}", f"settings.{setting}"))
 
     # Proxied hosts.
     records = section(root, inv, "dns_records")
@@ -699,8 +752,8 @@ def check(root: Path, *, catalog=None) -> dict:
         inv = json.loads((root / "inventory.json").read_text(encoding="utf-8"))
         errors += ua_problems(_ua_blocks(root, inv), items, list(steps.values()))
         by_id = _settings(root, inv)
-        quiet = [s for s in SETTINGS if s in by_id and _truthy(by_id[s])
-                 and not any(s in c for c in cited)]
+        quiet = [s for s in SETTINGS if s in by_id and _truthy(by_id[s]) and s not in SETTING_DEFAULTS
+                 and s not in ("security_header", "nel") and not any(s in c for c in cited)]
         if quiet:
             warnings.append("settings no report item cites (fine if left at the default on purpose): "
                             + ", ".join(quiet))

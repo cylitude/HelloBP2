@@ -140,6 +140,7 @@ COMPLETE = [
     {"feature": "Hosts", "status": "migrated", "steps": ["001"], "hosts": ["shop.example.com", "static.example.com"],
      "cloudflare_refs": ["shop.example.com", "static.example.com"]},
     {"feature": "Always Use HTTPS", "status": "migrated", "steps": ["001"], "cloudflare_refs": ["always_use_https"]},
+    {"feature": "Minimum TLS 1.2", "status": "migrated", "steps": ["001"], "cloudflare_refs": ["min_tls_version"]},
     {"feature": "Block /wp-admin", "status": "migrated", "steps": ["001"], "cloudflare_refs": ["SH-W01"]},
     {"feature": "Partner skip", "status": "not_migrated", "reason": "needs_person", "cloudflare_refs": ["r-skip-2"],
      "why": "BytePlus can't skip individual managed rules"},
@@ -158,6 +159,49 @@ def test_a_complete_plan_passes(extracted):
     result = check.check(root)
     assert result["ok"], result["errors"]
     assert result["coverage"]["missing"] == 0
+
+
+def test_a_setting_changed_from_the_default_must_be_reported(extracted):
+    root, _, _ = extracted
+    items = [i for i in COMPLETE if i["feature"] != "Minimum TLS 1.2"]
+    _plan(root, [POLICY], items, stays_on_cloudflare=["DNS", "Email Routing (2 rules)"])
+    result = check.check(root)
+    assert not result["ok"]
+    assert any("min_tls_version = 1.2" in e for e in result["errors"]), result["errors"]
+
+
+def test_settings_at_their_default_need_no_item(tmp_path):
+    (tmp_path / "raw").mkdir()
+    (tmp_path / "raw" / "settings.json").write_text(json.dumps([
+        {"id": "min_tls_version", "value": "1.0"}, {"id": "brotli", "value": "on"},
+        {"id": "polish", "value": "lossless"}, {"id": "security_header",
+                                                 "value": {"strict_transport_security": {"enabled": False}}}]))
+    (tmp_path / "inventory.json").write_text(json.dumps({"zone_settings": {"file": "raw/settings.json"}}))
+    units = {(u["kind"], u["ref"]) for u in check.coverage_units(tmp_path)}
+    assert units == {("setting", "polish")}, units
+
+
+def test_an_agent_written_inventory_is_read_too(tmp_path):
+    """Older or agent-written inventories: sections as {"file": path}, account
+    rulesets as {phase: {"rulesets": {id: path}}}, and other section names."""
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    (raw / "acct.json").write_text(json.dumps({"rules": [{"id": "a1", "description": "block /.env",
+                                                          "action": "block"}]}))
+    (raw / "argo.json").write_text(json.dumps({"smart_routing": {"value": "on"}}))
+    (raw / "api.json").write_text(json.dumps({"operations_total": 42}))
+    (raw / "regional.json").write_text(json.dumps([{"hostname": "api.example.com", "region_key": "eu"}]))
+    (raw / "mtls.json").write_text(json.dumps({"zone": {"enabled": False},
+                                               "hostnames": [{"hostname": "api.example.com", "enabled": True}]}))
+    (tmp_path / "inventory.json").write_text(json.dumps({
+        "account_rulesets": {"http_request_firewall_custom": {"entrypoint": "raw/x.json",
+                                                              "rulesets": {"r1": "raw/acct.json"}}},
+        "argo": "raw/argo.json", "api_shield": "raw/api.json", "regional_services": "raw/regional.json",
+        "origin_tls_client_auth": "raw/mtls.json"}))
+    units = {(u["kind"], u["ref"]) for u in check.coverage_units(tmp_path)}
+    for expected in [("rule", "a1"), ("product", "argo"), ("product", "api_shield"),
+                     ("Regional Services hostname", "api.example.com"), ("product", "origin_tls_client_auth")]:
+        assert expected in units, (expected, units)
 
 
 def test_a_dropped_rule_is_named_with_the_ref_to_cite(extracted):
