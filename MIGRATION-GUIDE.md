@@ -32,7 +32,7 @@ example.com` checks the first two for you.
 | **You know which hosts stay on Cloudflare**, and why | some protections have no BytePlus equivalent (mTLS, Cloudflare Access, a block on a missing header); migrating such a host would weaken it | the assessment names them; tell the agent to keep them out (§3) |
 | **WAF billing is understood** | putting a domain behind BytePlus WAF is billed | the preview lists the WAF onboarding step |
 | **The connector may make changes** (MCP apps only) | a preview-only connector can assess but never migrate | add `--allow-live` for the migration window; remove it afterwards |
-| **The agent uses a strong model** for the assessment and plan | the checker keeps any model from dropping or widening config, but how faithfully each feature is mapped depends on the model ([README](README.md#model-choice-matters-to-a-point)) | pick the strongest model the agent offers; read the report's Approximate and Not migrated sections before approving |
+| **The agent uses a strong model** for the assessment and plan | the checker keeps any model from dropping or widening config, but how faithfully each feature is mapped depends on the model ([README](README.md#getting-the-best-results)) | pick the strongest model the agent offers; read the report's Approximate and Not migrated sections before approving |
 
 ---
 

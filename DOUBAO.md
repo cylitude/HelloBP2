@@ -308,7 +308,7 @@ it going, resume, check and report. Replace `<zone>` and send.
 
 | If Doubao… | Do |
 |---|---|
-| lets you choose the model | pick the strongest one for the assessment and the plan: the mapping is the part that depends on the model ([README](README.md#model-choice-matters-to-a-point)) |
+| lets you choose the model | pick the strongest one for the assessment and the plan: the mapping is the part that depends on the model ([README](README.md#getting-the-best-results)) |
 | offers to install a "HelloBP" skill from its store, or opens the BytePlus console | decline, and send the prompt again: it names the connector, which is all it needs |
 | says "restart the HelloBP connector" | HelloBP was updated while the connector ran: 插件 → the connector → off, then on. A migration in progress carries on afterwards |
 | goes quiet during the run | it doesn't report background work by itself: just ask — *How is it going?* — or watch for the desktop notifications |

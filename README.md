@@ -168,57 +168,32 @@ reading the zone (`bpctl migrate extract`, about 70 reads) and checking the plan
 Cloudflare rule, setting or product, names no source for an item, adds a WAF
 allow rule Cloudflare didn't have, or switches on bot classification, and it
 lists exactly what to fix. The agent only does the mapping, and keeps fixing
-until the check is clean, so a weaker model can't silently drop config.
+until the check is clean, so no feature is silently dropped.
 
-### Model choice matters, to a point
+### Getting the best results
 
-The code makes the migration **safe** with any model. The model still shapes
-how **good** the mapping is.
+> **Results depend on the model.** HelloBP's code makes a migration safe and
+> complete with any model: nothing is left out, nothing is widened, and only
+> the previewed plan runs. How faithfully each feature is mapped still comes
+> from the model, and stronger models give stronger results.
 
-| Fixed in code, whatever the model | Still depends on the model |
+| Handled by HelloBP's code | Up to the model |
 |---|---|
-| Reading the whole zone, the same ~70 reads every time | Picking the closest BytePlus field for the features left to it |
-| Deciding every feature with a fixed mapping before the model starts: hosts and their policies, TLS, certificates, redirects and header rules with a plain host or path scope, managed headers, and every Cloudflare-only product and setting | Telling a 1:1 match from an approximation, and saying how it differs |
-| Refusing a plan that leaves out a rule, setting or product, gives up on a redirect, or reports a Cloudflare-only product as migrated | Rebuilding a rule's logic: regex, header and country conditions, rule order |
-| Refusing a WAF allow rule or bot switch Cloudflare didn't have, and a Rules Engine binding that would turn HTTPS off | Keeping a host's rules in its delivery policy, using the Rules Engine only when needed |
-| Running only the plan that was previewed, reading every object back | How many check-and-fix rounds it takes, so time and cost |
+| Reading the whole zone | Choosing the closest BytePlus setting for features without a fixed mapping |
+| Hosts, policies, TLS, certificates, simple redirects and header rules, and every Cloudflare-only feature | Rebuilding rule logic: regex, header and country conditions, rule order |
+| Refusing an incomplete or unsafe plan | Telling a 1:1 match from an approximation, and explaining the difference |
+| Running only the approved plan and checking every change | How many check-and-fix rounds it takes |
 
-The checker sees **whether** every feature is accounted for and whether a
-payload is well formed. It can't see whether a well-formed rule means the same
-thing as the Cloudflare one. A smaller model is more likely to give up on a
-feature that could have been approximated, to approximate it less faithfully,
-or to need more rounds before the check is clean.
+To get the most out of it:
 
-**In HelloBP's own tests** (a synthetic Enterprise zone with 77 graded
-features, read-only):
-
-| Model and HelloBP version | Left out of the report | As expected | Partly right | Different |
-|---|---|---|---|---|
-| Claude Haiku, 2.6.0 | 0 | 69 | 6 | 2 |
-| Claude Opus, 2.5.x (two runs: CLI and connector) | 0 | 63–67 | 10–13 | 0–1 |
-| Claude Haiku, 2.5.9 | 1 | 67 | 6 | 3 |
-| Claude Haiku, before the checker caught changed settings | 13 | 55 | 9 | 0 |
-
-"Partly right" means one part of a feature (one host, say) got a different
-status. Each row below the first shows a gap that moved into code. Haiku left
-13 features out until changed zone settings had to be reported. In 2.5.9 it
-gave up on two redirects the Rules Engine carries, reported Regional Services
-as migrated and migrated a host Cloudflare opens only to client certificates.
-From 2.6.0 the draft decides all of those, the same way for every model.
-
-Haiku's two remaining differences are judgement calls:
-- **The office IP allow:** it held this back because it couldn't tell whether
-  the address sits inside a challenged ASN.
-- **Minimum TLS:** reported not migrated, because the zone's CAA records stop
-  BytePlus issuing a certificate.
-
-**Recommendation:** run the assessment and the plan with the strongest model
-the agent offers (for example Claude Opus or Sonnet, or the top model in Doubao
-Work, Codex or Cursor). A smaller model is fine for `status`, `report`, `verify`
-and `teardown`, which are mostly code. Whatever the model, read the report's
-**Approximate** and **Not migrated** sections before approving. If many items
-say "needs a person", run the assessment again with a stronger model before
-handing it to one.
+1. **Use the strongest model the agent offers to assess and plan.** For
+   example Claude Opus or Sonnet, or the top model in Doubao Work, Codex or
+   Cursor. `status`, `report`, `verify` and `teardown` are mostly code, so a
+   smaller model is fine for those.
+2. **Read the report before approving**, especially the **Approximate** and
+   **Not migrated** sections. They say what differs on BytePlus and why.
+3. **If many items say "needs a person"**, assess again with a stronger model
+   before handing them to someone.
 
 ## What the customer gets
 
