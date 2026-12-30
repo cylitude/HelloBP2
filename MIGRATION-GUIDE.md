@@ -27,7 +27,7 @@ example.com` checks the first two for you.
 |---|---|---|
 | **The Cloudflare token can edit DNS** for the zone, not just read it | each free certificate is validated with a TXT record; a read-only token fails at that step with `Authentication error (10000)` | the token needs **Zone → DNS → Edit**, plus the Read permissions in the README. Edit the token in Cloudflare (My Profile → API Tokens); its value doesn't change |
 | **The BytePlus keys work** | everything else depends on them | `bpctl setup --check acme` |
-| **The BytePlus account has the features the zone needs** | some delivery-policy fields (origin rewrite, Edge Functions, …) are switched on per account by BytePlus | the preview lists any that are off; ask BytePlus to enable them, or accept them as not migrated |
+| **The BytePlus account has the features the zone needs** | some delivery-policy fields (origin path rewrite, conditional origins, …) are switched on per account by BytePlus | the preview lists any that are off; ask BytePlus to enable them, or accept them as not migrated |
 | **No host is already on BytePlus** from an earlier attempt | a domain can only be added once | the preview lists them; remove leftovers with teardown, or keep them out of the plan |
 | **You know which hosts stay on Cloudflare**, and why | some protections have no BytePlus equivalent (mTLS, Cloudflare Access, a block on a missing header); migrating such a host would weaken it | the assessment names them; tell the agent to keep them out (§3) |
 | **WAF billing is understood** | putting a domain behind BytePlus WAF is billed | the preview lists the WAF onboarding step |
@@ -46,7 +46,7 @@ name filled in. Replace `<zone>` and send.
 | 1. Check | **Check the connector** below | `/hellobp2:setup acme` | *Use HelloBP to check account acme is ready to migrate example.com.* |
 | 2. Assess | **Assess a zone** | `/hellobp2:assess example.com acme` | *Use HelloBP to assess example.com for BytePlus account acme. Don't change anything.* |
 | 3. Migrate | **Migrate a zone**, or **Migrate, keeping a host on Cloudflare** | `/hellobp2:migrate example.com acme` | *Use HelloBP to migrate example.com to BytePlus with account acme.* |
-| 4. Finish | **Check and report** | `/hellobp2:verify` then `/hellobp2:report` | *Use HelloBP to verify the example.com migration and show me the report.* |
+| 4. Finish | **Check and report** | `/hellobp2:verify example.com acme` then `/hellobp2:report example.com` | *Use HelloBP to verify the example.com migration and show me the report.* |
 
 Two more for when you need them: **How is it going?** and **Resume after a
 failure**.
@@ -255,4 +255,7 @@ handles itself; the rest is one action for you.
 4. **Revoke tokens you no longer need**, in Cloudflare and BytePlus.
 5. **Later:** **Check and report** again shows anything changed on BytePlus
    since the run (drift). To remove everything the migration created:
-   `/hellobp2:teardown`, which asks once, with the full list.
+   `/hellobp2:teardown example.com acme` in Claude Code, which asks once, with
+   the full list. Teardown runs through the CLI, so an account locked to the
+   connector needs `bpctl setup --unlock-cli acme` first (and `--lock-cli`
+   after). Certificates stay: delete them in the BytePlus console if needed.

@@ -572,3 +572,17 @@ def test_deleting_a_template_retries_while_byteplus_still_shows_it_bound(tmp_pat
     out = _run(tmp_path, [{"id": "t1", "service": "cdn", "action": "DeleteTemplate", "body": {"TemplateId": "tpl-x"}}], bp)
     assert out["counts"] == {"done": 1}
     assert [a for a, _ in bp.sent].count("DeleteTemplate") == 3
+
+
+def test_the_report_lists_the_dns_records_the_migration_added(tmp_path):
+    dcv = {"id": "c1-dcv", "service": "certificate", "action": "CertificateGetDcvParam", "body": {}}
+    txt = {"id": "c1-txt", "after": ["c1-dcv"], "kind": "cloudflare", "method": "POST", "path": "/zones/z1/dns_records",
+           "body": {"type": "TXT", "name": "{{c1-dcv.Result.name}}", "content": "x"}}
+    write_plan(tmp_path, [dcv, txt], report_items=[])
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / "state.json").write_text(json.dumps({"live": True, "steps": {"c1-txt": {"status": "done"}}}))
+    (tmp_path / "run" / "c1-txt.json").write_text(json.dumps({"response": {"result": {"name": "_acme-challenge.example.com"}}}))
+    assert report.dns_added(migrate.load_plan(tmp_path), json.loads((tmp_path / "run" / "state.json").read_text()),
+                            tmp_path) == [{"type": "TXT", "name": "_acme-challenge.example.com", "step": "c1-txt"}]
+    # a record the run never made isn't listed
+    assert report.dns_added(migrate.load_plan(tmp_path), {"live": True, "steps": {}}, tmp_path) == []

@@ -30,26 +30,18 @@ connector gives it signed access to BytePlus and Cloudflare, under rules that
 - Python 3.9+ on the machine running Doubao Work. On macOS `/usr/bin/python3`
   is present once the Xcode command-line tools are installed. Nothing else to
   install: `bpctl` is stdlib-only.
-- One account per customer. The easy way is `bpctl setup <name>` in Terminal
-  (README step 2): it writes `~/.hellobp/<name>.json` and saves the Cloudflare
-  token in the Keychain as profile `<name>`. Or write the file by hand, as in
-  `CREDENTIALS.md`:
+- One account per customer, made with `bpctl setup <name>` in Terminal
+  (README step 2): it writes `~/.hellobp/<name>.json` (readable only by you)
+  and saves the Cloudflare token in the Keychain as profile `<name>`. The
+  connector reads them; the agent never sees the values. (Once any token is
+  saved by name, a token typed into an account file is ignored: use
+  `bpctl setup` or `bpctl cf-token add`.)
 
-  ```json
-  {"access_key": "...", "secret_key": "...", "region": "singapore",
-   "cloudflare": {"api_token": "..."}}
-  ```
-
-  Keep it outside this repo (e.g. `~/.hellobp/<account>.json`, mode `600`).
-  The connector reads it; the agent never sees the values.
-
-Check it from a terminal before wiring it into Doubao:
+Check it from Terminal before wiring it into Doubao:
 
 ```bash
-python3 <HELLOBP2>/skills/hellobp2/scripts/bpctl.py whoami --config ~/.hellobp/<account>.json
+bpctl setup --check acme --zone example.com
 ```
-
-`<HELLOBP2>` is wherever this repo lives.
 
 ---
 
@@ -82,7 +74,7 @@ with the account name you gave `bpctl setup`; no `~`, no `<…>` placeholders.
 **服务器名称 (Server name)**
 
 ```
-hellobp2
+hellobp2-acme
 ```
 
 **传输类型 (Transport type):** STDIO
@@ -107,17 +99,22 @@ mcp
 ```
 /Users/you/.hellobp/acme.json
 ```
+```
+--cf-profile
+```
+```
+acme
+```
 
 then the write flags from the policy table below, each in its own row (for
 example `--allow-live`).
 
 **环境变量 (Environment variables):** none. Optional: `HELLOBP_READ_ONLY` = `1`.
 
-If `bpctl setup` saved a Cloudflare token under the same name, the printout
-adds two more rows, `--cf-profile` and the name, which hold the connector to
-that customer's token.
+`--cf-profile acme` holds the connector to that customer's Cloudflare token
+(`bpctl setup` saves it under the account's name).
 
-Optional arguments: `--cf-profile <name>` (below) and `--work-dir <folder>`,
+Optional argument: `--work-dir <folder>`,
 where migration folders go — default `<HOME>/hellobp-work`, one
 `migration/<zone>/` per zone.
 
@@ -315,6 +312,8 @@ it going, resume, check and report. Replace `<zone>` and send.
 | says "restart the HelloBP connector" | HelloBP was updated while the connector ran: 插件 → the connector → off, then on. A migration in progress carries on afterwards |
 | goes quiet during the run | it doesn't report background work by itself: just ask — *How is it going?* — or watch for the desktop notifications |
 | runs `bpctl` in its shell | lock the account (`bpctl setup --lock-cli acme`); shell writes are then refused |
+| needs a newer HelloBP | in Terminal `git -C ~/HelloBP2 pull`, then restart the connector (off, then on). Nothing else to reinstall for Doubao |
+| should remove a migration | not through the connector: use `/hellobp2:teardown` in Claude Code, or the CLI. Unlock the account first (`bpctl setup --unlock-cli acme`) and lock it again after |
 
 Its log is the place to look when something is unclear:
 `~/Library/Application Support/DoubaoWork/sdk_storage/log/saman_<date>.0.log`
@@ -328,9 +327,9 @@ shows each connector call (`call tool requested … tool_name=…`).
 client:
 
 ```bash
-# Claude Code
-claude mcp add hellobp2 -- /usr/bin/python3 <HELLOBP2>/skills/hellobp2/scripts/bpctl.py mcp --config <HOME>/.hellobp/<account>.json
+bpctl setup --connector acme --json   # the same server as an mcpServers entry
 ```
 
-Claude Desktop and Cursor take the same `command` / `args` / `env` in their
-MCP JSON config.
+Claude Desktop, Cursor and Gemini CLI take that `command` / `args` / `env` in
+their MCP config. In Claude Code, use the plugin instead (README, step 3A): it
+adds the slash commands and the approval prompt.

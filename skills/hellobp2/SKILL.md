@@ -95,8 +95,16 @@ be stopped for a permission prompt.
 
 ## Credentials
 
-Read from the environment first, then `~/.byteplus/config` (the same file the
-official SDK reads), then `./bpctl.json`.
+One named account per customer, set up by the user in their own terminal:
+`bpctl setup <account>` asks for the BytePlus keys and the Cloudflare token
+(hidden), writes `~/.hellobp/<account>.json` and saves the token as Cloudflare
+profile `<account>`. Then pass `--config ~/.hellobp/<account>.json` (and
+`--cf-profile <account>` for Cloudflare) on every command, and
+`bpctl setup --check <account> --zone <zone>` checks both read-only.
+
+Underneath, credentials resolve per field: explicit flag (`--config`
+included) → `BYTEPLUS_*` env var → `~/.byteplus/config` (the file the official
+SDK reads) → `./bpctl.json`. Environment variables work for scripts:
 
 ```bash
 export BYTEPLUS_ACCESS_KEY=...
@@ -246,8 +254,8 @@ Token scoping, least privilege first:
 | Task | Permission |
 |---|---|
 | Publish DCV validation records | `Zone:DNS:Edit` on the specific zones |
-| Read zone config for a migration | `Zone:Read` + `Zone Settings:Read` |
-| Read firewall / rate limits | `Zone:Firewall Services:Read` |
+| Read a zone for a migration | Zone Read, Zone Settings Read, Page Rules Read, Firewall Services Read, Zone WAF Read, SSL and Certificates Read, and Read on each rule type the zone uses (Cache, Config, Origin, Transform, Compression, Single Redirect) — a **user** token, or Page Rules can't be read |
+| Find what's missing | `bpctl setup --check <account> --zone <zone>` names each permission to add |
 
 Cloudflare reports failure in the envelope's `success` field, **which can be
 `false` on an HTTP 200** — the same trap as BytePlus. `bpctl cf` raises on it;

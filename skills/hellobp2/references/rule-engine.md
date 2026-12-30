@@ -102,7 +102,7 @@ Edge Function.
 | Origin Rules — port | not here: the delivery policy's `ConditionalOrigin` (migrate skill, mapping.md) |
 
 **No equivalent**, and must be reported rather than approximated: Cloudflare
-Workers and Snippets (port to Edge Functions by hand), rate limiting (use WAF
+Workers and Snippets (code — not migrated), rate limiting (use WAF
 `CreateCCRule` instead), and bot-score conditions (`cf.bot_management.*`).
 
 ## Payload shape

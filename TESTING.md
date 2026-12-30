@@ -1214,4 +1214,41 @@ run's own records, every id checked live first): 65 done, 1 failed —
 - Gotcha: `ListCdnDomains {Domain}` matches loosely; wait on
   `DescribeCdnConfig` → `Result.DomainConfig.Status`.
 
-301 tests.
+302 tests.
+
+## 29. End-to-end review for Claude Code and Doubao (2026-12-30)
+
+Static cross-check of every doc against the code: every `bpctl` subcommand and
+flag, slash command, MCP tool, catalog action, link and anchor resolves. The
+connector started as Doubao starts it (stdio, `--config`, `--cf-profile`):
+20 tools, its rules, all 12 reference topics in every part, live reads, a
+delete only previewed.
+
+Two fresh agents assessed the zone read-only, each with only its own route's
+instructions: Claude Code with the plugin (`/hellobp2:assess <zone> <account>`)
+and a connector-only agent with the *Assess a zone* prompt that
+`bpctl setup --connector` prints. Both followed the flow in order (status /
+setup check → extract → draft → playbook → decisions → check → preview →
+report), passed the check and the preview, wrote nothing (audit unchanged), and
+reached the same result: 25 items, the same groups and reasons. The connector
+agent used only connector tools. The Claude Code agent tried three compound
+shell commands to read JSON, which stop for a permission prompt; the skill now
+says to read the folder with Read/Grep/Glob.
+
+Fixed from the review: `--config` / `--cf-profile` in the slash commands and
+the skill; teardown (locked accounts, the wait action, the Cloudflare TXT
+records); the approval checklist names the time estimate; credentials start
+from `bpctl setup <account>`; DOUBAO.md's connector name and form rows,
+updating and removal; the report lists the DNS records the run added; the
+README's update steps (re-run `./install.sh` for Claude Code, restart the
+connector); the installer detects Claude Code from `claude` on the PATH.
+
+302 tests.
+
+**Edge Functions dropped from the migration (2026-12-30).** HelloBP no longer
+plans, builds or requests Edge Functions. What only code can reproduce (a
+`Vary` append or second `Set-Cookie`, request-header echoes, `lower()` in
+redirect targets, visitor-country headers, security.txt, Workers routes and
+Snippets) is reported `not_migrated`, `out_of_scope`, "needs custom code".
+`bpctl setup --check` no longer lists `OverseaFunction`. The general
+`hellobp2` skill still documents the Edge Function APIs for direct use.

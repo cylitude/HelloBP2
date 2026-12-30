@@ -286,12 +286,16 @@ into several. `check` refuses the plan while any item is still todo.
      "byteplus": "WAF bot rule, JS challenge", "differs": "JS challenge instead of a managed challenge; verified bots are not exempt",
      "steps": ["175"]},
     {"feature": "Vary: Origin on CORS responses", "hosts": ["api.example.com"], "status": "not_migrated",
-     "reason": "flag_off", "flag": "OverseaFunction",
-     "why": "needs an Edge Function, which needs OverseaFunction", "action": "ask BytePlus to switch on OverseaFunction"},
+     "reason": "out_of_scope",
+     "why": "BytePlus header actions only set or delete; appending Vary needs custom code (an Edge Function), which HelloBP doesn't migrate",
+     "action": "write an Edge Function yourself if this matters"},
+    {"feature": "Origin path rewrite /api → /v2", "hosts": ["api.example.com"], "status": "not_migrated",
+     "reason": "flag_off", "flag": "OriginPathRewrite",
+     "why": "the account doesn't have OriginPathRewrite", "action": "ask BytePlus to switch on OriginPathRewrite"},
     {"feature": "Waiting Room", "status": "not_migrated", "reason": "cloudflare_only",
      "why": "no BytePlus product", "action": "none"}
   ],
-  "account_requests": [{"flag": "OverseaFunction", "unlocks": "Edge Functions on these domains (Vary, Set-Cookie, security.txt)"}],
+  "account_requests": [{"flag": "OriginPathRewrite", "unlocks": "origin path rewrites on api.example.com"}],
   "stays_on_cloudflare": ["DNS (120 records)", "Email Routing", "DNSSEC"]
 }
 ```

@@ -599,7 +599,7 @@ def cmd_cf_token(args) -> int:
 FLAGS_THAT_MATTER = (
     "OriginPathRewrite", "OriginCertCheck", "ConditionalOrigin", "CacheKey", "OfflineCache",
     "ServerSentEvent", "Timeout", "CustomizeAccessRule", "RuleEngine", "RuleEngineRegex",
-    "VariableRequestHeader", "VariableResponseHeader", "OverseaFunction",
+    "VariableRequestHeader", "VariableResponseHeader",
 )
 # Cloudflare zone permissions the migration needs: read the config, and edit
 # DNS to publish certificate validation records.

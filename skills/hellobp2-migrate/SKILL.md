@@ -36,6 +36,11 @@ bpctl migrate report  migration/<zone>                 # report.html + report.md
 bpctl call <service> <Action>                          # any BytePlus API action, for reads while planning
 ```
 
+Read the migration folder (`inventory.json`, `raw/…`, `plan/…`) with the Read,
+Grep and Glob tools, and write plan files with Write or `bpctl migrate update`
+/ `steps` / `policy` — not with `cat`, `python3 -c` or `cd … &&` in a shell.
+Those aren't pre-approved, so each one stops the run for a permission prompt.
+
 A migration runs **straight through with two checkpoints**: the credentials
 are ready, and the user approves the plan once. Don't stop between stages to ask
 questions the defaults below already answer.
@@ -99,11 +104,11 @@ explicitly asks for that.
 
 The user names an **account**: the name they gave `bpctl setup`. It means
 `--config ~/.hellobp/<account>.json` on every `bpctl call` and `bpctl migrate`,
-and `--cf-profile <account>` on every `bpctl cf` (if no Cloudflare profile has
+and `--cf-profile <account>` on every `bpctl migrate` and `bpctl cf` (if no Cloudflare profile has
 that name, `bpctl cf-token which <zone>` finds the one that can see the zone).
 
 ```bash
-bpctl setup --check <account> --zone <zone> [--cf-profile <profile>]
+bpctl setup --check <account> --zone <zone>
 ```
 
 Read-only. It checks the BytePlus keys and signing, lists the account's feature
@@ -124,7 +129,7 @@ skill's gotchas, "Feature flags"). The extract saves the flags as
 1. **Extract** the zone, in one command — never call by call:
 
    ```bash
-   bpctl migrate extract migration/<zone> --zone <zone> --config ~/.hellobp/<account>.json --cf-profile <profile>
+   bpctl migrate extract migration/<zone> --zone <zone> --config ~/.hellobp/<account>.json --cf-profile <account>
    ```
 
    Reads only, about 70 of them. It writes `raw/` (one file per section),
@@ -177,7 +182,7 @@ skill's gotchas, "Feature flags"). The extract saves the flags as
    apply. **Fix every error and check again until `"ok": true`.** Don't argue
    with it or work around it: each error is a real gap in the report or a
    change the customer didn't have on Cloudflare.
-5. **Preview**: `bpctl migrate apply migration/<zone> --config …`. It runs the
+5. **Preview**: `bpctl migrate apply migration/<zone> --config … --cf-profile …`. It runs the
    check again and dry-runs every write. Fix what it reports and preview again
    until `"ok": true`.
 6. **Report**: `bpctl migrate report migration/<zone>`, then open
@@ -197,7 +202,7 @@ These questions have defaults; use them rather than asking:
 | WAF | included when the account has WAF (`ListDomain`); onboarding is billed, so say so in the approval |
 | Workers / Pages hosts | not migrated, `out_of_scope`, unless the user named them |
 | A name already on BytePlus | skipped and reported, never re-added |
-| Edge Functions | only if `OverseaFunction` (or the domain's flag) is on |
+| Edge Functions | never built: what only code can do is `not_migrated`, `out_of_scope` ("needs custom code") |
 | Validation TXT records | left in place; listed in the report as a follow-up |
 | DNS cutover | never |
 
@@ -213,25 +218,30 @@ In **migrate** mode, give the user one short summary and ask once:
 - how many items won't migrate, by reason;
 - anything billed (WAF onboarding) and the Cloudflare DNS writes (one
   validation record per certificate);
+- how long it will take: the preview's `timeline.say` (a certificate takes
+  12–25 minutes and WAF onboarding 2–15, so the run looks idle for a while);
 - "Run the migration now?"
 
 ### Then, without stopping
 
-6. On a clear yes, run **one** command, in the background (certificate waits take
+7. On a clear yes, run **one** command, in the background (certificate waits take
    about 20 minutes, longer than a tool call may run):
 
    ```bash
-   bpctl migrate apply migration/<zone> --config ~/.hellobp/<account>.json --cf-profile <profile> --live
+   bpctl migrate apply migration/<zone> --config ~/.hellobp/<account>.json --cf-profile <account> --live
    ```
 
    Claude Code shows its approval prompt for it once: that is the approval
-   being recorded. Send nothing else live during the run.
-7. When it finishes it renders the report itself. If it reports problems, read
+   being recorded. Send nothing else live during the run. Tell the user they
+   can ask for an update at any time ("How is it going?", "Did anything
+   fail?") and answer from `bpctl migrate status migration/<zone>`; say when a
+   slow part starts (the log's `── <part>: usually …` lines).
+8. When it finishes it renders the report itself. If it reports problems, read
    them (`bpctl migrate status migration/<zone>`), fix the plan, preview again,
    and ask the user once more — naming the fixes — before
    `--live --retry-failed`. A stopped or interrupted run resumes with the same
    command; done steps are never sent twice.
-8. Open `report.html` and tell the user, in a few lines: hosts configured on BytePlus, approximate,
+9. Open `report.html` and tell the user, in a few lines: hosts configured on BytePlus, approximate,
    not migrated and the main reasons, and what is theirs to do.
 
 ## Reporting
@@ -272,8 +282,7 @@ be one `not_migrated` item citing its section (`waiting_rooms`), or a line of
   - `already_there`: the name is already on BytePlus, so this run leaves it
     as it is (one item per host or object, saying what is there now).
 
-Put what will break first in what will break first in
-`warnings`: Authenticated Origin Pulls on (the origin refuses BytePlus), Workers
+Put what will break first in `warnings`: Authenticated Origin Pulls on (the origin refuses BytePlus), Workers
 placeholders as origins. DNS records, Email Routing and DNSSEC go in one line of
 `stays_on_cloudflare`, not as work.
 
@@ -305,7 +314,7 @@ them where they apply.
 | `AddTemplateDomain` — one `Domain` per call; `UpdateTemplateDomain` — a `Domains` array | the two actions differ |
 | Bind the encryption policy with the certificate (`UpdateTemplateDomain`, HTTPS on) | BytePlus binds `CipherTemplateId` together with `CertId` |
 | Publish a **new** policy with `LockTemplate`; change a **published** one with a version: `CreateTemplateVersion` → `UpdateServiceTemplate` on `"draft"` → read the draft back → `ReleaseTemplate` | no new policy and no re-bind needed; every bound domain keeps its certificate, HTTPS and rules, and the old version stays for rollback |
-| Check the account's feature flags before planning (`DescribeCdnWhitelist`) | a gated field refuses the whole policy; `OverseaFunction: false` means no Edge Functions on overseas domains, whatever the console banner says |
+| Check the account's feature flags before planning (`DescribeCdnWhitelist`) | a gated field refuses the whole policy |
 | A WAF **Allow** rule ends every WAF check — carve blocked IPs out of an allowed range, and never let a country allow cover a blocked IP or ASN | Cloudflare lets the more specific rule win (IP over range over ASN over country); on BytePlus the allow wins outright |
 | WAF bot rules: one write at a time, require an `Id`, read every condition back | BytePlus has stored rules with conditions that were never sent, and answered `ok` while storing nothing |
 | Read every created object back and compare it with the payload before locking or moving on | an accepted field can be dropped or changed silently |

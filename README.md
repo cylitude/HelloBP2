@@ -28,17 +28,29 @@ certificate?", "block these IPs on the WAF".
    BytePlus Access Key + Secret Key, and a Cloudflare token that can **read the
    zone and edit its DNS** (for certificate validation). Then check them:
    `bpctl setup --check acme --zone example.com`.
-3. **Connect the agent.** Claude Code: nothing to do. Doubao Work, Claude
-   Desktop or any MCP app: `bpctl setup --connector acme` prints the connector's
-   fields to paste, and [DOUBAO.md](DOUBAO.md) walks through Doubao's form.
-   Codex, Cursor and other terminal agents: [step 3B](#b--agents-with-a-terminal).
+3. **Connect the agent.**
+   - **Claude Code:** start a new session; the installer added the plugin.
+   - **Doubao Work, Claude Desktop or any MCP app:** `bpctl setup --connector acme`
+     prints the connector's fields to paste ([DOUBAO.md](DOUBAO.md) walks through
+     Doubao's form). Include the last parameter, `--allow-live`, if the agent is to
+     migrate: without it the connector only previews. In Doubao, also run
+     `bpctl setup --lock-cli acme`, so changes can only go through the connector.
+   - **Codex, Cursor and other terminal agents:** [step 3B](#b--agents-with-a-terminal).
 4. **Migrate** — send the agent the prompts in the
    **[migration guide](MIGRATION-GUIDE.md#2-the-whole-migration-in-four-messages)**:
    check, assess, migrate, report. One approval for the whole run; the report
    shows what moved, what's approximate and what didn't, and why.
 
+A zone of about 10 hosts usually takes **20–50 minutes**, most of it waiting: a free certificate
+takes 12–25 minutes to be issued, and WAF waits 2–15 minutes for the domains to
+deploy. The run says which part it's in, and you can ask the agent *"How is it
+going?"* at any time.
+
 New to this? Read **[MIGRATION-GUIDE.md](MIGRATION-GUIDE.md)** first: what to
-prepare, what you'll see, and what to do if a step fails.
+prepare, what you'll see, and what to do if a step fails. What isn't supported
+(DNS hosting, cutover, Workers and Pages code, Edge Functions, Cloudflare-only
+products) is listed under
+**[what HelloBP doesn't migrate](#what-hellobp-doesnt-migrate)**.
 
 ---
 
@@ -116,7 +128,7 @@ Migrated      HTTPS redirect · HSTS · TLS 1.2+ · HTTP/3 · cache rules
 Approximate   Managed challenge → JS challenge
               Wildcard redirects → Rules Engine
 Not migrated  Security level: needs a person (closest: WAF bot protection)
-              Lower-case redirect: ask BytePlus to switch on OverseaFunction
+              Lower-case redirect: needs custom code, not migrated
               Waiting Room: Cloudflare-only
 ```
 
@@ -138,9 +150,7 @@ flowchart TB
     Q2 -- yes --> W["WAF<br/>access, bot and rate-limit rules"]
     Q2 -- no --> Q3{"Can the Rules<br/>Engine express it?"}
     Q3 -- yes --> RE["Rules Engine"]
-    Q3 -- no --> Q4{"Can an Edge<br/>Function do it?"}
-    Q4 -- yes --> EF["Edge Function<br/>if the account has them"]
-    Q4 -- no --> REP[["In the report:<br/>not migrated, and why"]]
+    Q3 -- no --> REP[["In the report:<br/>not migrated, and why"]]
 ```
 
 | Cloudflare | Lands on BytePlus as |
@@ -150,13 +160,62 @@ flowchart TB
 | Wildcard or conditional redirects, header rules with conditions | Rules Engine |
 | WAF custom rules, rate limits, IP / country / ASN / User-Agent rules | WAF (plain blocks: the policy's access rules) |
 | Managed challenge | WAF JS challenge — *approximate* |
-| Dynamic headers (`Vary`, `Set-Cookie`, visitor country) | Edge Function, if the account has the feature |
-| Waiting Room, Zaraz, Page Shield, Workers code | reported, never silently dropped |
+| Dynamic headers (`Vary` append, a second `Set-Cookie`, visitor country), security.txt | reported as not migrated: they'd need custom code, and HelloBP doesn't build Edge Functions |
+| Waiting Room, Zaraz, Page Shield, Workers code, … | reported, never silently dropped — see [what HelloBP doesn't migrate](#what-hellobp-doesnt-migrate) |
 
 Free certificates are ordered and validated automatically, with one validation
-TXT record per certificate in Cloudflare DNS; the report lists those records so
-they can be removed afterwards. An existing certificate that already covers the
-host is reused instead.
+TXT record per certificate in Cloudflare DNS. The report lists the records the
+run added, so they can be deleted once the certificates are issued. An existing
+certificate that already covers the host is reused instead.
+
+## What HelloBP doesn't migrate
+
+HelloBP copies a zone's **configuration**. Everything below is outside that, or
+has nothing to land on at BytePlus. None of it is dropped silently: each item
+the zone uses appears in the report as **not migrated**, with the reason and
+what the customer can do.
+
+**Out of scope by design**
+
+| Not migrated | What happens instead |
+|---|---|
+| **DNS hosting**: records, nameservers, DNSSEC | DNS stays on Cloudflare. The only DNS change is one validation TXT record per free certificate, listed in the report so it can be deleted afterwards |
+| **Moving traffic** (the cutover) | No traffic-carrying record is changed. The customer switches each host when they're ready, after testing the BytePlus edge |
+| **Code**: Workers, Pages projects, Snippets | Not ported. Their hosts stay on Cloudflare (a host whose origin is a Worker or a Pages project is held back) |
+| **Anything that would need custom code** on BytePlus: appending a header (a second `Set-Cookie`, a `Vary` append), echoing a request header (CORS `Origin`), `lower()` or other transforms in a redirect target, visitor-country headers, security.txt | HelloBP doesn't build BytePlus Edge Functions. Reported as "needs custom code" |
+| **Email Routing** | Keeps working on Cloudflare, since MX records stay there |
+
+**Cloudflare-only: no BytePlus equivalent**
+
+- **Products:** Waiting Rooms, Spectrum, Zaraz, Page Shield, Cache Reserve,
+  Tiered Cache, Access / Zero Trust, Custom Hostnames (SSL for SaaS), DDoS L7
+  overrides, Regional Services / Data Localization, Network Error Logging,
+  leaked-credential checks.
+- **Rule conditions:** Bot Management scores, JA4, JS detections and threat
+  score (`cf.bot_management.*`, `cf.threat_score`), verified-bot exemptions,
+  complexity-based rate limits.
+- **Zone settings:** Rocket Loader, Automatic HTTPS Rewrites, Email
+  Obfuscation, Opportunistic Encryption, 0-RTT, Early Hints, Polish, Mirage,
+  Speed Brain, Fonts, Zstandard, serve-stale, cache deception armor, and the
+  choice of cipher suites (BytePlus sets TLS versions only).
+
+**Needs a person** — BytePlus has an equivalent, but HelloBP can't carry it on
+its own:
+
+| Item | Why, and what to do |
+|---|---|
+| Certificates uploaded to Cloudflare | Cloudflare never returns the private key. The host gets a free certificate; the customer can upload their own to BytePlus |
+| mTLS with Cloudflare-issued client certificates; hosts behind Cloudflare Access | Held back: migrating them would remove the protection. mTLS can move only with the customer's own CA |
+| Bot Fight Mode, security level, Browser Integrity Check | No 1:1. BytePlus WAF bot protection is the nearest; a person decides |
+| Load balancers, health checks | BytePlus GTM is a separate product, set up separately |
+| API Shield, custom error pages, Logpush jobs | Set up in the BytePlus console: API protection, error pages (Cloudflare doesn't export the HTML), real-time log delivery |
+| Features BytePlus switches on per account (origin path rewrite, conditional origins, regex rules, …) | Listed in the report as "needs a BytePlus feature switched on"; ask BytePlus, then migrate again |
+| IPv6-only origins | Outside the Chinese mainland, BytePlus fetches origins over IPv4 only, so the host needs an IPv4 origin |
+
+The full list, rule by rule, is in the
+[mapping playbook](skills/hellobp2-migrate/references/mapping.md), and the
+assessment (`/hellobp2:assess`, or the *Assess a zone* prompt) shows exactly
+which of these a given zone uses, before anything is created.
 
 ## Architecture
 
@@ -245,7 +304,17 @@ run the line it printed first):
 bpctl --version
 ```
 
-To update later: `git -C ~/HelloBP2 pull` (from the zip: unzip the new one over it). Nothing needs reinstalling.
+**To update later:**
+
+```bash
+git -C ~/HelloBP2 pull && ~/HelloBP2/install.sh
+```
+
+(From the zip: unzip the new one over it, then run `~/HelloBP2/install.sh`.)
+Re-running the installer moves Claude Code to the new plugin version; then start
+a new Claude Code session. **MCP apps: restart the connector** (in Doubao Work,
+turn it off and on). Until then it refuses work and says so, so an old
+version never runs against new instructions.
 
 ### 2. Add an account — in a terminal
 
@@ -353,8 +422,18 @@ Code also has them as slash commands.
 | Migrate | *Use HelloBP to migrate example.com to BytePlus with account acme.* | `/hellobp2:migrate example.com acme` |
 
 Both end with `migration/example.com/report.html`: what migrated, what's
-approximate, what didn't and why. What to check before approving, what a
-failed step means and how to resume: [MIGRATION-GUIDE.md](MIGRATION-GUIDE.md).
+approximate, what didn't and why. (With a connector, the folder is
+`~/hellobp-work/migration/example.com/`; the report gives its full path.) What
+to check before approving, what a failed step means and how to resume:
+[MIGRATION-GUIDE.md](MIGRATION-GUIDE.md).
+
+**Removing a migration** — to delete everything it created on BytePlus, use
+`/hellobp2:teardown example.com acme` in Claude Code, or ask a terminal agent to
+tear it down. It works from the migration's own records, so nothing else on the
+account is touched, and shows the full list before one approval. It runs through
+the CLI: an account locked to a connector needs `bpctl setup --unlock-cli acme`
+first, and `--lock-cli` again after. Certificates from BytePlus's Certificate
+Service can't be deleted by API; delete them in the console if needed.
 
 ### How live changes are protected
 
@@ -407,12 +486,13 @@ bpctl migrate report migration/example.com
 | **Report** | `report.html` + `report.md`: migrated, approximate, not migrated with the reason, and the BytePlus features to request |
 | **Agents** | Claude Code plugin with 8 slash commands; `AGENTS.md` for any other agent; `bpctl mcp` for MCP clients (see `DOUBAO.md`) |
 | **Guardrails** | Preview by default, approval hook, read-only switch, two-step confirmed writes over MCP, audit log |
-| **Tests** | 253, including signature parity with the official SDK for all five services |
+| **Tests** | 302, including signature parity with the official SDK for all five services |
 
 **Scope.** HelloBP migrates **configuration**, 1:1 wherever BytePlus allows it.
 DNS stays on Cloudflare, and traffic only moves when the customer changes it.
-Cloudflare Workers and Pages code isn't ported; features with no BytePlus
-equivalent are reported, never silently dropped.
+Code (Workers, Pages, Snippets) isn't ported and no Edge Functions are built;
+features with no BytePlus equivalent are reported, never silently dropped. The
+full list: [what HelloBP doesn't migrate](#what-hellobp-doesnt-migrate).
 
 ## Learn more
 
@@ -432,10 +512,12 @@ equivalent are reported, never silently dropped.
 ./install.sh --uninstall   # remove everything it installed
 ```
 
-Everything the installer creates links back to **the clone it was run from**,
-so `git pull` in that clone is the only update step. With more than one
-checkout, the links point at whichever one was installed last; check with
-`ls -l $(command -v bpctl)` and re-run `./install.sh` from the right one.
+`bpctl`, the agent instruction files and MCP connectors run straight from **the
+clone the installer was run from**. Claude Code is the exception: it keeps a
+copy of the plugin for each version, so after a `git pull` re-run
+`./install.sh`. With more than one checkout, the links point at whichever one
+was installed last; check with `ls -l $(command -v bpctl)` and re-run
+`./install.sh` from the right one.
 
 </details>
 
@@ -459,7 +541,7 @@ to switch off read-only mode or widen the write flags, and makes Claude Code
 ask the operator. It only ever asks; it never approves or blocks anything
 itself.
 
-After a `git pull`, start a new Claude Code session. While a skill runs, its
+After an update (`git pull`, then `./install.sh`), start a new Claude Code session. While a skill runs, its
 reads and previews don't prompt; allowing `Bash(bpctl *)` in Claude Code's
 permissions stops prompts on later messages too, and `--live` still asks.
 
@@ -478,7 +560,7 @@ HelloBP2/
 ├── skills/
 │   ├── hellobp2/              BytePlus: SKILL.md, references/, scripts/bpctl
 │   └── hellobp2-migrate/      Cloudflare → BytePlus playbooks — no code
-└── tests/                     301 tests, incl. signature parity with the SDK
+└── tests/                     302 tests, incl. signature parity with the SDK
 ```
 
 </details>

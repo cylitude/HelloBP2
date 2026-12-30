@@ -180,6 +180,13 @@ def to_markdown(m: dict) -> str:
         lines += [f"| {_cell(p['phase'])} | {p['steps']} | {_cell(p['usually'])} | "
                   f"{_cell('; '.join(p['slow_because']))} |" for p in t["phases"]]
         lines.append("")
+    if m.get("dns_added"):
+        lines += ["## DNS records added in Cloudflare", "",
+                  ("Added for certificate validation. Once the certificates are issued they are no longer "
+                   "needed: delete them in Cloudflare DNS." if m["live"] else
+                   "The run will add these for certificate validation; they can be deleted once the "
+                   "certificates are issued."), ""]
+        lines += [f"- {_cell(d['type'])} `{d['name']}`" for d in m["dns_added"]] + [""]
     if m.get("hosts"):
         lines += ["## Hosts", "", "| Host | Origin | Policy | Result |", "|---|---|---|---|"]
         for h in m["hosts"]:
@@ -311,6 +318,14 @@ def to_html(m: dict, created: dict | None = None) -> str:
                      + _table(("Part", "Steps", "Usually", "Why it can take a while"),
                               [(_e(p["phase"]), str(p["steps"]), _e(p["usually"]), _e("; ".join(p["slow_because"])))
                                for p in t["phases"]]))
+    if m.get("dns_added"):
+        parts.append("<h2>DNS records added in Cloudflare</h2><div class='note'>"
+                     + _e("Added for certificate validation. Once the certificates are issued they are no "
+                          "longer needed: delete them in Cloudflare DNS." if m["live"] else
+                          "The run will add these for certificate validation; they can be deleted once the "
+                          "certificates are issued.")
+                     + "<ul>" + "".join(f"<li>{_e(d['type'])} <code>{_e(d['name'])}</code></li>"
+                                        for d in m["dns_added"]) + "</ul></div>")
     parts.append("<div class='bar'><input id='q' placeholder='Filter by host or feature…'></div>")
 
     if m.get("hosts"):
@@ -391,6 +406,29 @@ def _provenance(root: Path) -> str:
     return f"Cloudflare read {inv['extracted_at']} · HelloBP {inv.get('hellobp_version', '?')}"
 
 
+def dns_added(plan: dict, state: dict | None, root: Path | None = None) -> list:
+    """DNS records the plan adds in Cloudflare (certificate validation): what to
+    remove once the certificates are issued. After a run, only those it made."""
+    done = {sid for sid, r in ((state or {}).get("steps") or {}).items() if r.get("status") == "done"} \
+        if state and state.get("live") else None
+    out = []
+    for step in plan.get("steps") or []:
+        body = step.get("body") if isinstance(step.get("body"), dict) else {}
+        if step.get("kind") == "cloudflare" and str(step.get("method", "")).upper() == "POST" \
+                and str(step.get("path", "")).rstrip("/").endswith("dns_records") \
+                and (done is None or str(step.get("id")) in done):
+            name = str(body.get("name") or "")
+            if "{{" in name or not name:
+                name = "(named by the certificate order at run time)"
+                try:                                   # after a run: the record Cloudflare made
+                    sent = json.loads((root / "run" / f"{step.get('id')}.json").read_text(encoding="utf-8"))
+                    name = ((sent.get("response") or {}).get("result") or {}).get("name") or name
+                except (OSError, ValueError, TypeError, AttributeError):
+                    pass
+            out.append({"type": body.get("type", "TXT"), "name": name, "step": str(step.get("id"))})
+    return out
+
+
 def render(root: Path) -> dict:
     """Render the report — only from a plan that passes the check.
 
@@ -414,13 +452,16 @@ def render(root: Path) -> dict:
         merged["warnings"] = [f"The plan no longer passes the check: {e}" for e in checked["errors"][:5]] \
             + list(merged.get("warnings") or [])
     merged["_steps"] = list(((state or {}).get("steps") or {}).values())
-    if not live_run:
+    from . import migrate as migrate_mod
+    try:
+        plan = migrate_mod.load_plan(root)
+    except migrate_mod.PlanError:
+        plan = None
+    if plan and not live_run:
         # An assessment: say how long the migration run will take, part by part.
-        from . import migrate as migrate_mod
-        try:
-            merged["timeline"] = migrate_mod.timeline(migrate_mod.load_plan(root))
-        except migrate_mod.PlanError:
-            pass
+        merged["timeline"] = migrate_mod.timeline(plan)
+    if plan:
+        merged["dns_added"] = dns_added(plan, state, root)
     created = _results(root, state)
     html_path, md_path = root / "report.html", root / "report.md"
     html_path.write_text(to_html(merged, created), encoding="utf-8")

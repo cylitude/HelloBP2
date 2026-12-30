@@ -172,7 +172,7 @@ strip_block() {
 detected() {
     _found=""
     if [ "$SCOPE" = user ]; then _base="$HOME"; else _base="$PWD"; fi
-    [ -d "$HOME/.claude" ]      && _found="$_found claude"
+    { [ -d "$HOME/.claude" ] || command -v claude >/dev/null 2>&1; } && _found="$_found claude"
     [ -d "$_base/.cursor" ]     && _found="$_found cursor"
     [ -d "$_base/.windsurf" ]   && _found="$_found windsurf"
     [ -d "$_base/.github" ]     && _found="$_found copilot"

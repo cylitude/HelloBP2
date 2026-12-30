@@ -215,7 +215,7 @@ policy — never in the delivery policy. **Don't use `HttpForcedRedirect`** for
 | `set` with a `value` | `{"Action": "set", "Key": name, "ValueType": "constant", "Value": value}` |
 | `remove` | `{"Action": "delete", "Key": name}` — **migrated**. Removing `Server` (or `Date`) removes the origin's copy on both: each edge then adds its own, Cloudflare `cloudflare`, BytePlus its own name, so that's no difference to report |
 | `add` (append another copy, e.g. a second `Set-Cookie`) | **manual** — `set` would replace the origin's header |
-| `set` with an `expression` (a value from a field) | the client IP, URI, query, scheme and host have BytePlus header variables (`${client_ip}`, `${uri}`, `${args}`, `${scheme}`, `${http_host}`) — **Approximate**, read it back. Anything else, including **country** (`ip.geoip.country`), has no variable: Edge Functions (end of this file) or **manual** |
+| `set` with an `expression` (a value from a field) | the client IP, URI, query, scheme and host have BytePlus header variables (`${client_ip}`, `${uri}`, `${args}`, `${scheme}`, `${http_host}`) — **Approximate**, read it back. Anything else, including **country** (`ip.geoip.country`), has no variable: **not migrated**, needs custom code (section 7) |
 
 Collected into `ResponseHeader: [{"ResponseHeaderAction": {"ResponseHeaderInstances": […]}}]`
 and the equivalent `RequestHeader` shape. **Zone-wide** and **hosts** rules go
@@ -244,7 +244,7 @@ no prefixes, no operators, no conditions. Split redirects by their source:
 |---|---|
 | exact path — page rule `host/path` with no `*`; dynamic redirect whose scope is exact path, or hosts + exact path; bulk redirect with `include_subdomains` and `subpath_matching` both false | **auto** — a `RedirectionRewrite` rule on the policy of the source host (or every policy when zone-wide) |
 | contains `*`, e.g. `example.com/old/*` | **Approximate** — Rules Engine `redirect_request` (its `source_path` is a regex) |
-| dynamic target (`target_url.expression`) | **Approximate** — Rules Engine, when the target follows from a regex capture; anything else (`lower()`, values from other fields) is Edge Functions or **manual** |
+| dynamic target (`target_url.expression`) | **Approximate** — Rules Engine, when the target follows from a regex capture; anything else (`lower()`, values from other fields) is **not migrated**, needs custom code (section 7) |
 | static target with a **conditional** scope (country, User-Agent, cookie, query string…) | **Approximate** — Rules Engine with the condition. As a plain `RedirectionRewrite` it would redirect everyone |
 | bulk redirect with `include_subdomains` or `subpath_matching` | **Approximate** — Rules Engine (rule-engine.md has the bulk-redirect mapping) |
 | exact path, but the **target carries a fixed query** (`/sale?utm_source=go`) | **Approximate** — a `RedirectionRewrite` with the query written into `TargetPath`. BytePlus may encode the `?`; until the edge test confirms the Location header, say so in `differs` |
@@ -575,7 +575,7 @@ enough that automating them breaks. Put each one the zone uses into
 | Cloudflare setting | BytePlus console path | Instruction |
 |---|---|---|
 | `true_client_ip_header` | CDN Features → Origin Fetch → Origin Request Headers | set `True-Client-IP` from the client-IP variable. Through the API this is a `RequestHeader` `set` with `${client_ip}` (gotchas) — not yet sent live, so read it back |
-| `ip_geolocation` | — | **not possible** as configuration: BytePlus has no country header variable. Edge Functions (end of this file) can send `CF-IPCountry` where the account allows them |
+| `ip_geolocation` | — | **not migrated**: BytePlus has no country header variable, so it needs custom code (section 7) |
 | `origin_max_http_version` | CDN Features → Origin Fetch | match the origin HTTP version if offered |
 
 Cloudflare retired Auto Minify in 2024 — there's nothing to carry.
@@ -665,7 +665,7 @@ harm:
 | serve-stale parts of a cache rule (`serve_stale`, `disable_stale_while_updating`), `respect_strong_etags` | no equivalent — **not possible**; `OfflineCache` covers Always Online only |
 | configuration rules | per setting — section 4 |
 | page rules other than `forwarding_url` | each action: cache settings → console caching; `ssl` → `OriginProtocol`; the rest per the settings tables |
-| managed transforms (`managed_headers`) | `add_security_headers` → set `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: same-origin`, `X-XSS-Protection: 1; mode=block` and delete `X-Powered-By` in every host's `ResponseHeader` (**approximate**: BytePlus sets them always, Cloudflare only when the origin hasn't; a host's own header rule wins). Visitor location headers and `remove_visitor_ip_headers`: **not possible** without Edge Functions / at all |
+| managed transforms (`managed_headers`) | `add_security_headers` → set `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: same-origin`, `X-XSS-Protection: 1; mode=block` and delete `X-Powered-By` in every host's `ResponseHeader` (**approximate**: BytePlus sets them always, Cloudflare only when the origin hasn't; a host's own header rule wins). Visitor location headers: **not migrated**, need custom code (section 7); `remove_visitor_ip_headers`: `no_equivalent` |
 | Bot Fight Mode, Super Bot Fight Mode, AI-crawler blocking, `security_level`, `browser_check` | WAF bot protection — no 1:1 |
 | rules using Bot Management score or verified bots (`cf.bot_management.score`, `cf.bot_management.verified_bot`, `cf.client.bot`) | the nearest is BytePlus managed bot classification (`SystemBotEnable`), which judges by its own signatures — a person decides; never switched on by the migration (waf.md) |
 | managed-rule skips of **specific** rules (`action_parameters.rules`) | keep full vulnerability protection; a person adds a field exception (`CreateVulWhiteField`) if BytePlus blocks requests Cloudflare let through — an allow would skip every rule (waf.md) |
@@ -674,7 +674,7 @@ harm:
 | mTLS (client certificates, `cf.tls_client_auth` conditions) | only when the customer has their **own** CA: the encryption policy's `HTTPS.CertCheck` with that CA (in the official SDK, not yet checked live). Client certificates issued by Cloudflare's managed CA can't be verified anywhere else — the clients need new certificates |
 | API Shield (schema validation, endpoint management, JWT validation) | BytePlus WAF API protection, set up in the console — not covered by this skill |
 | load balancers | **BytePlus GTM** (`gtm` service): pools → `CreatePool`, steering → `CreateRule` / `UpdatePolicy`, monitors → `UpdateProbe`. GTM is a separate product: a 403 `AccessDenied` on `ListGtms` means the key has no GTM grant or GTM is not activated — say so and stop. Without GTM, only CDN origin weights carry |
-| Workers routes | Edge Functions — see the end of this file: the account's `OverseaFunction` / `SparrowGlobal` flag decides whether they can run at all. Deployment is API-driven; porting the code is manual — the runtime APIs differ |
+| Workers routes | **not migrated**, `out_of_scope`: Worker code isn't ported (section 7) |
 | custom error rules | Custom Error Pages — Cloudflare doesn't export the HTML |
 | Logpush jobs | CDN real-time log delivery; fields differ |
 | healthchecks | GTM health-check probes (`GetProbe` / `UpdateProbe`) — for GTM-managed records only. CDN origins have no active health checks |
@@ -756,30 +756,24 @@ Put these at the top of the report when they apply:
 Store the finished payloads in the plan, so the execute stage sends exactly
 what the user reviewed.
 
-## 7. Edge Functions — what configuration can't express
+## 7. What would need custom code — not migrated
 
-**Check the account flag first.** A function only receives traffic through a
-forwarding rule, and BytePlus refuses forwarding rules unless the account has
-`OverseaFunction: true` (domains outside the mainland) or `SparrowGlobal: true`
-(global domains) in `DescribeCdnWhitelist` — in the API and in the console
-alike, even after Edge Functions is activated and functions are published. If
-the flag is `false`, every row below is **not possible** until BytePlus support
-enables it: say so in the plan rather than building functions that can't run.
-With the flag on, try one path-scoped rule on one domain first and read
-`GetForwardRulesTicket` (gotchas, Edge Functions).
+HelloBP migrates configuration, never code: it doesn't write, deploy or bind
+BytePlus Edge Functions. What only code could reproduce is reported
+**not migrated**, `reason: out_of_scope`, with `why` saying it would need
+custom code (an Edge Function, written and maintained by the customer) — never
+`flag_off`, and no `account_requests` entry for Edge Function flags:
 
-Use a function (one per distinct behaviour set, bound only to the hosts that
-need it) for:
-
-| Cloudflare | Function |
+| Cloudflare | Why it needs code |
 |---|---|
-| Response header `add` (a second `Set-Cookie`, `Vary` append) | `fetch(…, {proxy: "cdn"})`, then `headers.append` |
-| Header value copied from a request header (CORS `Origin` echo) | read the request header, set it on the response |
-| `lower()` / other transforms in a redirect target | compute it; `Response.redirect(url, status)` |
-| `ip.geoip.country` in a header or query (`X-…-Country`, `CF-IPCountry`, visitor location headers) | `event.info.geo` (map HK/MO/TW from `province`); city and region too; lat/long, postcode, timezone have no source — Approximate |
-| security.txt (zone setting) | answer `/.well-known/security.txt` directly; forwarding rule on that path only |
+| Response header `add` (a second `Set-Cookie`, a `Vary` append) | BytePlus header actions only `set` or `delete` |
+| Header value copied from a request header (CORS `Origin` echo) | no variable for an arbitrary request header |
+| `lower()` / other transforms in a redirect target | the Rules Engine only substitutes regex captures |
+| `ip.geoip.country` in a header or query (`X-…-Country`, `CF-IPCountry`, visitor location headers) | no country variable |
+| security.txt (zone setting) | it is a served file, not a setting |
+| Workers routes, Snippets | they are code |
 
 Managed robots.txt: check what Cloudflare actually serves at `/robots.txt`
-before building anything — it may serve nothing extra. `remove_visitor_ip_headers`
-can't be reproduced: BytePlus adds `X-Real-IP` / `X-Forwarded-For` to origin
-requests after any function runs.
+first — it may serve nothing extra, and then there is nothing to report but a
+note. `remove_visitor_ip_headers` can't be reproduced at all (`no_equivalent`):
+BytePlus always adds `X-Real-IP` / `X-Forwarded-For` to origin requests.

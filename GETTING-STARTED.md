@@ -9,7 +9,7 @@ minutes. Work down it in order; each section assumes the one before it passed.
 | | |
 |---|---|
 | **Install** | [§2](#2-install) — one command, any agent |
-| **Prove the code is sound** | [§4](#4-run-the-test-suite) — 301 tests, no credentials needed |
+| **Prove the code is sound** | [§4](#4-run-the-test-suite) — 302 tests, no credentials needed |
 | **Prove your account works** | [§5](#5-validate-against-your-byteplus-account) — the validation ladder |
 | **Actually use it** | [§6](#6-how-you-actually-use-it) — the part that surprises people |
 | **When it breaks** | [§9](#9-troubleshooting) |
@@ -93,9 +93,11 @@ It does exactly two things:
    is the `hellobp2` plugin: both skills plus an approval hook, so every `--live`
    change waits for your click in Claude Code's permission prompt.
 
-Everything it installs points back at this checkout — Claude Code reads the
-plugin straight from this folder — so **`git pull` is your only update step**;
-start a new agent session afterwards. Re-running is idempotent.
+`bpctl`, the agent instruction files and MCP connectors run straight from this
+checkout. Claude Code keeps a copy of the plugin per version, so **to update:
+`git pull`, then re-run `./install.sh`**, and start a new agent session. MCP
+apps: restart the connector (it refuses work until you do). Re-running is
+idempotent.
 
 ### Where it installs
 

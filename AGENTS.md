@@ -37,7 +37,13 @@ directory is usually the user's project, not this repo.
 
 ## Credentials
 
-Resolved in this order, first hit wins per field:
+The user sets up one named account per customer in their own terminal:
+`bpctl setup <account>` (keys and Cloudflare token, typed hidden). Then pass
+`--config ~/.hellobp/<account>.json` and `--cf-profile <account>` on every
+command; `bpctl setup --check <account> --zone <zone>` checks both, read-only.
+Never ask for a key or token in the chat.
+
+Underneath, resolved in this order, first hit wins per field:
 
 ```
 explicit flag → BYTEPLUS_* env var → ~/.byteplus/config → ./bpctl.json
