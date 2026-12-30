@@ -76,6 +76,124 @@ products) is listed under
 | A spreadsheet of "done?" | `report.html`: **migrated**, **approximate** (and how it differs), **not migrated** (and why, and what to do) |
 | Signing BytePlus API requests by hand | Built-in signing, checked byte-for-byte against BytePlus's official SDK |
 
+## Architecture
+
+HelloBP has three layers. **Skills** hold the knowledge, **`bpctl`** does the
+work, and the **operator** holds the keys and the approvals. The agent sits on
+top and does the one thing that needs judgement: mapping Cloudflare features
+to BytePlus.
+
+```mermaid
+flowchart TB
+    OP(["Operator<br/>partner engineer or customer team"])
+
+    subgraph AGENTS["Agent — pick one route"]
+        direction LR
+        CC["Claude Code<br/>plugin · slash commands<br/>approval hook"]
+        TA["Codex · Cursor · Gemini CLI<br/>shell + AGENTS.md"]
+        MA["Doubao Work · Claude Desktop<br/>MCP connector, 20 tools"]
+        CC ~~~ TA ~~~ MA
+    end
+
+    subgraph HBP["HelloBP — on the operator's machine"]
+        direction TB
+        subgraph KN["Knowledge: two skills"]
+            direction LR
+            S1["hellobp2<br/>BytePlus APIs, gotchas,<br/>267-action catalog"]
+            S2["hellobp2-migrate<br/>extract · mapping · plan<br/>certificates · WAF"]
+            S1 ~~~ S2
+        end
+        subgraph ENG["Engine: bpctl, one core for CLI and MCP"]
+            direction LR
+            EX["extract<br/>~70 Cloudflare reads"]
+            CK["check<br/>nothing dropped,<br/>nothing widened"]
+            RN["runner<br/>preview · apply · wait<br/>retry · read back · resume"]
+            RP["verify · report<br/>report.html / .md"]
+            EX ~~~ CK ~~~ RN ~~~ RP
+        end
+        subgraph GD["Guard: under every call"]
+            direction LR
+            SG["request signing<br/>checked against the SDK"]
+            WP["write policy<br/>preview by default · locks<br/>destructive opt-in"]
+            AU["audit log · secrets and<br/>private keys never shown"]
+            SG ~~~ WP ~~~ AU
+        end
+        subgraph ST["Local state"]
+            direction LR
+            AC[("~/.hellobp<br/>accounts · Keychain tokens<br/>audit.jsonl")]
+            MF[("migration/&lt;zone&gt;/<br/>inventory · plan · run · report")]
+            AC ~~~ MF
+        end
+    end
+
+    CFA[("Cloudflare API<br/>reads + certificate TXT records")]
+    BPA[("BytePlus OpenAPI<br/>CDN · WAF · Certificates · DNS · GTM")]
+
+    OP -- "types secrets once,<br/>approves once" --> AGENTS
+    AGENTS -- "reads the playbooks" --> KN
+    AGENTS -- "runs commands / calls tools" --> ENG
+    ENG --> GD
+    ENG <--> ST
+    GD -- "signed, policy-checked" --> BPA
+    GD -- "bearer token, never on a command line" --> CFA
+```
+
+| Layer | What it is | Why it's there |
+|---|---|---|
+| **Agent routes** | Claude Code loads the plugin; terminal agents read `AGENTS.md` and run `bpctl`; MCP apps start `bpctl mcp` as a connector and serve the skills through `hellobp_reference` | One tool, whichever agent the team already uses |
+| **Skills** | Markdown playbooks: the BytePlus API rules learned from live testing, and the Cloudflare → BytePlus mapping | The judgement lives here, so the agent doesn't have to guess |
+| **Engine** | `bpctl`: extract, check, preview, apply, verify, report. The CLI and the MCP connector call the same code | The mechanical parts are code, so every agent gets the same result |
+| **Guard** | Signing, the write policy (preview by default, read-only and connector-only locks, `--allow-destructive`), the audit log, and stripping of secrets and private keys from all output | Safety doesn't depend on the agent behaving |
+| **Local state** | Account files and Keychain tokens in `~/.hellobp`; one folder per zone holding everything the migration read, planned, sent and found | Nothing leaves the machine except the API calls; a stopped run resumes from its folder |
+
+### Who does what in a migration
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor OP as Operator
+    participant AG as Agent
+    participant BP as bpctl
+    participant CF as Cloudflare
+    participant BY as BytePlus
+
+    OP->>BP: bpctl setup — keys and token, typed hidden
+    OP->>AG: migrate example.com with account acme
+    AG->>BP: setup check, read-only
+    BP->>CF: permission and read checks
+    BP->>BY: signing and feature-switch checks
+    AG->>BP: migrate extract
+    BP->>CF: about 70 reads
+    BP-->>AG: inventory.json
+    Note over AG: maps every feature, writes<br/>plan/steps.json and plan/report.json
+    loop until clean
+        AG->>BP: migrate check
+        BP-->>AG: what is missing or widened
+    end
+    AG->>BP: migrate apply (preview)
+    BP-->>OP: every change, the time it takes,<br/>DNS records it adds, the report
+    OP->>AG: approve, once
+    AG->>BP: migrate apply, live
+    BP->>BY: policies, domains, certificates,<br/>Rules Engine, WAF
+    BP->>CF: certificate validation TXT records
+    BP->>BY: read every object back
+    AG->>BP: migrate verify, report
+    BP-->>OP: report.html — migrated, approximate, not migrated and why
+```
+
+The agent never sees a key, never builds an HTTP request and never sends a
+change itself: it writes a plan, and `bpctl` runs exactly the plan the operator
+approved. Everything a migration produces stays in its folder:
+
+| `migration/<zone>/` | Written by | Holds |
+|---|---|---|
+| `inventory.json`, `raw/` | `extract` | everything read from Cloudflare, and the BytePlus account's state |
+| `coverage.json` | `extract` | every Cloudflare item the report must account for; `check` holds the plan to it |
+| `plan/steps.json`, `plan/payloads/` | the agent, starting from `migrate draft` | every BytePlus and Cloudflare change, in order |
+| `plan/report.json` | the agent | each feature: migrated, approximate or not migrated, and why |
+| `run/` | the runner | each step's request, response and read-back; `state.json` for resuming |
+| `report.html`, `report.md` | `report` | the customer-ready results |
+
 ## How a migration runs
 
 ```mermaid
@@ -218,55 +336,27 @@ The full list, rule by rule, is in the
 assessment (`/hellobp2:assess`, or the *Assess a zone* prompt) shows exactly
 which of these a given zone uses, before anything is created.
 
-## Architecture
-
-```mermaid
-flowchart TB
-    U(["Partner engineer<br/>or customer team"]) --> AG
-    subgraph AG["AI coding agent"]
-        direction LR
-        CC["Claude Code<br/>plugin + slash commands"]
-        OT["Codex · Cursor · Copilot<br/>Gemini CLI · via AGENTS.md"]
-        MCP["Doubao Work · Claude Desktop<br/>via MCP"]
-        CC ~~~ OT ~~~ MCP
-    end
-    subgraph SK["HelloBP skills — the knowledge"]
-        direction LR
-        S1["hellobp2<br/>BytePlus APIs, gotchas,<br/>267-action catalog"]
-        S2["hellobp2-migrate<br/>extract · mapping · plan<br/>certificates · WAF"]
-        S1 ~~~ S2
-    end
-    subgraph CLI["bpctl — the hands"]
-        direction LR
-        SG["Request signing<br/>checked against the SDK"]
-        GD["Guardrails<br/>preview by default<br/>read-only switch · audit log"]
-        MG["migrate<br/>apply · verify · report"]
-        SG ~~~ GD ~~~ MG
-    end
-    subgraph APIS["APIs"]
-        direction LR
-        BPA[("BytePlus<br/>CDN · WAF · DNS<br/>GTM · Certificates")]
-        CFA[("Cloudflare API v4<br/>reads + DNS validation")]
-        BPA ~~~ CFA
-    end
-    AG --> SK --> CLI -- "reads, previews, and<br/>approved writes" --> APIS
-```
-
-- **The skills hold the knowledge**: how each BytePlus API really behaves, and
-  how every Cloudflare feature maps. The agent does the thinking and writes a
-  plan.
-- **`bpctl` does the work**: signing, guardrails, and a runner that executes the
-  plan the same way every time, reads each object back, and draws the report.
-
 ## Safe by default
 
 ```mermaid
-flowchart LR
-    W["A change"] --> D{"--live?"}
+flowchart TB
+    W["A change"] --> L{"Account or token<br/>locked read-only?"}
+    L -- yes --> NO1["Refused"]
+    L -- no --> RT{"Route"}
+    RT -- "CLI" --> CO{"CLI locked to<br/>the connector?"}
+    CO -- yes --> NO1
+    CO -- no --> D{"--live?"}
     D -- no --> SIM["Preview only<br/>nothing sent"]
-    D -- yes --> H{{"Claude Code asks<br/>the operator"}}
-    H -- approve --> RUN["Sent to BytePlus"]
-    H -- decline --> NO["Not sent"]
+    D -- yes --> H{{"Operator approves<br/>in Claude Code's prompt"}}
+    RT -- "MCP connector" --> AL{"Started with<br/>--allow-live?"}
+    AL -- no --> SIM
+    AL -- yes --> PV["Preview +<br/>one-time confirm token"]
+    PV --> Y{{"Operator says yes<br/>in the chat"}}
+    H -- approve --> DS{"A delete in a plan or<br/>over MCP: --allow-destructive?"}
+    Y -- yes --> DS
+    H -- decline --> NO2["Not sent"]
+    DS -- "yes, or not a delete" --> RUN["Sent, signed"]
+    DS -- no --> NO1
     RUN --> LOG[("Audit log<br/>secrets redacted")]
 ```
 
