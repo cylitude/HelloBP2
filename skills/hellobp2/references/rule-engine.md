@@ -216,6 +216,9 @@ bpctl call cdn CreateRuleEngineTemplate --body-file rule.json
   Manual, and the report says which.
 - The readback adds defaults (`IgnoreCase: false`, `Stage`, `Phase`, `Module`,
   `Connective` on leaves). Compare ignoring those.
+- **In a migration, let `bpctl migrate rules` (`migration_add_to_rules_engine`)
+  write these steps**: one template per host, sub-rules added to it, the
+  attach step copying the host's HTTPS binding.
 - **Attaching**: `CreateRuleEngineTemplate` → `LockTemplate` →
   `UpdateTemplateDomain` with `RuleTemplateIds: [id]` (array). That call
   **replaces the domain's whole binding**: send `ServiceTemplateId`,

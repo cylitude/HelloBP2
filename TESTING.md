@@ -1253,7 +1253,7 @@ Snippets) is reported `not_migrated`, `out_of_scope`, "needs custom code".
 `bpctl setup --check` no longer lists `OverseaFunction`. The general
 `hellobp2` skill still documents the Edge Function APIs for direct use.
 
-## 29. 2.5.9 — changed zone settings count for coverage (2026-12-30)
+## 30. 2.5.9 — changed zone settings count for coverage (2026-12-30)
 
 A fresh Claude Haiku agent, installed from a clean clone with the Claude Code
 plugin, assessed the synthetic Enterprise zone (77 graded features) read-only.
@@ -1278,3 +1278,76 @@ no live writes, no Cloudflare calls, audit log unchanged, subscription only.
 The README now says model choice matters, to a point, with these numbers.
 
 306 tests.
+
+## 31. 2.6.0 — fixed-rule features decided in code (2026-12-30)
+
+Goal: a smaller model should reach the same plan as a stronger one. The
+differences between the Haiku and Opus plans were compared row by row against
+the answer key. Every difference that follows a fixed rule moved into code
+(`autorules.py`, called by `migrate draft`):
+
+- **Redirects.** Dynamic redirects scoped only by a host and/or one path test
+  (`eq`, `starts_with`, `wildcard`), with a static target or
+  `concat("https://host", http.request.uri.path)`:
+  - an exact path goes to the delivery policy's `RedirectionRewrite`
+    (Cloudflare's status code kept);
+  - a whole host, prefix or wildcard goes to the host's Rules Engine template
+    (approximate).
+- **Header rules.** Zone-wide and per-host rules that set fixed values or
+  remove headers become `ResponseHeader` / `RequestHeader` (migrated).
+- **Managed transforms.**
+  - `add_security_headers` is approximate.
+  - `remove_x-powered-by_header` is migrated. The playbook had folded it into
+    `add_security_headers`; that is corrected.
+  - Visitor-location headers need custom code; `remove_visitor_ip_headers` has
+    no equivalent.
+- **Cloudflare-only products and settings.** These are not migrated, each with
+  the playbook's reason:
+  - products: Waiting Rooms, Spectrum, Page Shield, Cache Reserve, Argo, Zaraz,
+    Custom Hostnames, Regional Services, leaked-credential checks, Access,
+    DDoS L7 overrides, API Shield, DNSSEC and Email Routing;
+  - settings: ciphers, Polish, Mirage, prefetch, 0-RTT, Early Hints and the
+    rest of the unsupported list;
+  - mTLS client certificates from Cloudflare's managed CA.
+- **Hosts held for mTLS.** A host that a Cloudflare security rule opens only
+  to verified client certificates (`cf.tls_client_auth…`) is held back, like
+  one with a hostname association.
+- **Shared Rules Engine helper.** New `bpctl migrate rules` /
+  `migration_add_to_rules_engine` keeps one template per host (at most 10
+  rules). Its attach step copies the host's HTTPS binding, so the certificate
+  stays on.
+
+New checks:
+- a Cloudflare redirect, rewrite or page-rule forward held as `needs_person`
+  or `no_equivalent`;
+- a Cloudflare-only item changed to migrated or approximate;
+- a second Rules Engine binding for a host;
+- a binding that would turn HTTPS off.
+
+Fixed along the way:
+- the checker missed mTLS when an inventory wrapped the client certificates;
+- a Regional Services hostname shared its ref with the proxied host, so citing
+  the host counted as reporting it;
+- HSTS with preload came out "approximate" with a `needs_person` reason when
+  no certificate could be issued.
+
+Results on the synthetic Enterprise zone (77 graded features, read-only,
+subscription only, no Cloudflare calls, audit log unchanged):
+
+| Run | Left out | As expected | Partly | Different | Time |
+|---|---|---|---|---|---|
+| Haiku, 2.6.0 | 0 | 69 | 6 | 2 | 8.6 min, check clean (94/94) |
+| Haiku, 2.6.0 before the client-certificate hold | 0 | 68 | 6 | 3 | |
+| Haiku, 2.5.9 | 1 | 67 | 6 | 3 | |
+| Opus, 2.5.x | 0 | 63–67 | 10–13 | 0–1 | |
+
+The new checks fire on exactly the 2.5.9 Haiku plan's two given-up redirects.
+The Opus plan still passes with no errors.
+
+Remaining differences, both judgement calls:
+- NW-IA02, the office IP allow: held, because Haiku couldn't tell whether the
+  address is inside the challenged ASN.
+- `min_tls_version`: the draft reports it not migrated, because the zone's CAA
+  records block issuance. The answer key expects migrated.
+
+323 tests.

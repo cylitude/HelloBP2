@@ -200,7 +200,7 @@ def test_an_agent_written_inventory_is_read_too(tmp_path):
         "origin_tls_client_auth": "raw/mtls.json"}))
     units = {(u["kind"], u["ref"]) for u in check.coverage_units(tmp_path)}
     for expected in [("rule", "a1"), ("product", "argo"), ("product", "api_shield"),
-                     ("Regional Services hostname", "api.example.com"), ("product", "origin_tls_client_auth")]:
+                     ("Regional Services hostname", "regional_services:api.example.com"), ("product", "origin_tls_client_auth")]:
         assert expected in units, (expected, units)
 
 

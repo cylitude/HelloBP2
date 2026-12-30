@@ -222,7 +222,9 @@ and the equivalent `RequestHeader` shape. **Zone-wide** and **hosts** rules go
 on the policy; a header rule with a path, directory or file-type condition can
 go on the policy too (`Condition` on the header entry — in the SDK model, not
 yet sent live, so read it back); any other conditional
-header rule goes to the Rules Engine (**Approximate**, section 3).
+header rule goes to the Rules Engine (**Approximate**, section 3). `migrate
+draft` already carries zone-wide and per-host rules whose every header is set
+to a fixed value or removed.
 
 ### Redirects
 
@@ -238,7 +240,12 @@ Sources:
   `include_subdomains`, `subpath_matching`, `preserve_path_suffix`
 
 BytePlus's `RedirectionRewrite` matches an **exact path only** — no wildcards,
-no prefixes, no operators, no conditions. Split redirects by their source:
+no prefixes, no operators, no conditions. `migrate draft` already builds and
+decides dynamic redirects whose expression is only a host test and/or one path
+test (`eq`, `starts_with`, `wildcard`) with a static target or
+`concat("https://host", http.request.uri.path)`; the rest are todo. Put a Rules
+Engine redirect in the host's template with `migration_add_to_rules_engine`.
+Split redirects by their source:
 
 | Source | Treatment |
 |---|---|
@@ -665,7 +672,7 @@ harm:
 | serve-stale parts of a cache rule (`serve_stale`, `disable_stale_while_updating`), `respect_strong_etags` | no equivalent — **not possible**; `OfflineCache` covers Always Online only |
 | configuration rules | per setting — section 4 |
 | page rules other than `forwarding_url` | each action: cache settings → console caching; `ssl` → `OriginProtocol`; the rest per the settings tables |
-| managed transforms (`managed_headers`) | `add_security_headers` → set `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: same-origin`, `X-XSS-Protection: 1; mode=block` and delete `X-Powered-By` in every host's `ResponseHeader` (**approximate**: BytePlus sets them always, Cloudflare only when the origin hasn't; a host's own header rule wins). Visitor location headers: **not migrated**, need custom code (section 7); `remove_visitor_ip_headers`: `no_equivalent` |
+| managed transforms (`managed_headers`) | `add_security_headers` → set `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: same-origin`, `X-XSS-Protection: 1; mode=block` in every host's `ResponseHeader` (**approximate**: BytePlus sets them always, Cloudflare only when the origin hasn't; a host's own header rule wins); `remove_x-powered-by_header` → delete `X-Powered-By` (**migrated**). `migrate draft` decides these and the two below. Visitor location headers: **not migrated**, need custom code (section 7); `remove_visitor_ip_headers`: `no_equivalent` |
 | Bot Fight Mode, Super Bot Fight Mode, AI-crawler blocking, `security_level`, `browser_check` | WAF bot protection — no 1:1 |
 | rules using Bot Management score or verified bots (`cf.bot_management.score`, `cf.bot_management.verified_bot`, `cf.client.bot`) | the nearest is BytePlus managed bot classification (`SystemBotEnable`), which judges by its own signatures — a person decides; never switched on by the migration (waf.md) |
 | managed-rule skips of **specific** rules (`action_parameters.rules`) | keep full vulnerability protection; a person adds a field exception (`CreateVulWhiteField`) if BytePlus blocks requests Cloudflare let through — an allow would skip every rule (waf.md) |

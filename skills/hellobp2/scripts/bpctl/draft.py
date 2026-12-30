@@ -49,8 +49,9 @@ PLAYBOOK = {
         "never a CDN deny (topic migrate-mapping, User-Agent blocking)" for a in CHALLENGES},
     ("http_request_dynamic_redirect", None): "RedirectionRewrite on the hosts' policies for an exact path — "
         "migrated; approximate when the target carries a fixed query (it goes into TargetPath, which BytePlus "
-        "may encode). A prefix, wildcard, regex or query condition goes to the Rules Engine — approximate "
-        "(topic migrate-mapping, Redirects)",
+        "may encode). A prefix, wildcard, regex, whole-host or conditional redirect goes in the host's Rules "
+        "Engine template (migration_add_to_rules_engine, redirect_request) — approximate. Only a target "
+        "computed with functions is not_migrated, out_of_scope (topic migrate-mapping, Redirects)",
     ("http_request_transform", None): "OriginRewrite on the hosts' policies (URL rewrite) — migrated "
         "(topic migrate-mapping, URI rewrites)",
     ("http_response_headers_transform", None): "ResponseHeader on the hosts' policies — migrated; a condition "
@@ -167,12 +168,16 @@ def draft(root: Path) -> dict:
             "hosts": [h["host"] for h in built["hosts"]], "held_hosts": built["held"],
             "already_on_byteplus": built["already"], "certificates": built["certificates"],
             "no_certificate": built["blocked"], "waf": built["waf"],
-            "next": ("Already written and decided (decided_by: draft): certificates, the encryption policy, "
-                     "one delivery policy per host with its origin and the zone-wide settings, the domains, "
-                     "HTTPS" + (" and WAF onboarding" if built["waf"] else "") + ". Now decide each todo item: "
+            "next": ("Already written and decided (decided_by: draft — leave those items as they are): "
+                     "certificates, the encryption policy, one delivery policy per host with its origin and the "
+                     "zone-wide settings, the domains, HTTPS" + (", WAF onboarding" if built["waf"] else "") +
+                     ", the redirects and header rules it could match exactly, managed headers, and "
+                     "Cloudflare-only products and settings (not migrated). Now decide each todo item: "
                      "read topic migrate-mapping for it; put a host-scoped rule into that host's delivery "
-                     "policy with migration_add_to_policy (it returns the step ids to cite); add Rules Engine "
-                     "and WAF rule steps with migration_add_steps, a batch at a time (never rewrite steps.json); then migration_update "
+                     "policy with migration_add_to_policy (it returns the step ids to cite); put a rule only "
+                     "the Rules Engine can express into the host's template with migration_add_to_rules_engine "
+                     "(it creates, locks and binds the template, keeping HTTPS on); add WAF rule steps with "
+                     "migration_add_steps, a batch at a time (never rewrite steps.json); then migration_update "
                      "the item as migrated or approximate with those steps. not_migrated is only for what "
                      "BytePlus can't do, and needs_person only for a decision the customer must make."),
             "first_todo": [{"ref": i["ref"], "feature": i["feature"], **({"playbook": i["playbook"]}

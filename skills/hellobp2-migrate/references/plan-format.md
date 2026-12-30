@@ -165,6 +165,12 @@ Rules Engine binding comes **after** it and repeats every id.
 
 ### Rules Engine (one template per domain, only when a policy field can't do it)
 
+Use `bpctl migrate rules` / `migration_add_to_rules_engine` rather than writing
+these steps: it writes exactly this, adds to the host's template if it already
+has one (at most 10 rules), and copies the host's HTTPS binding into the attach
+step. `check` refuses a second Rules Engine binding for the same host and a
+binding that would turn HTTPS off.
+
 ```json
 {"id": "101", "stage": "rules", "what": "Create the Rules Engine rules for www", "hosts": ["www.example.com"],
  "service": "cdn", "action": "CreateRuleEngineTemplate", "body_file": "payloads/101-rules-www.json",
@@ -258,9 +264,16 @@ Never delete a record this migration didn't create.
 `steps.json` and `payloads/` (certificates, encryption policy, one delivery
 policy per host, domains, HTTPS, WAF onboarding — step ids `c01`, `enc`,
 `p-<host>`, `d-<host>`, `h-<host>`, `waf-on`) and decides the items they
-carry. Add a host-scoped rule to its hosts' policies with `bpctl migrate
-policy` (`migration_add_to_policy`); add Rules Engine and WAF steps after the
-drafted ones. It also starts this file for you: one item
+carry. It also decides, the same way for every model: redirects whose scope is
+only a host and/or one path test (an exact path into the policy's
+`RedirectionRewrite`; a whole host, prefix or wildcard into the host's Rules
+Engine template, `r-<host>`), zone-wide and per-host header rules that set a
+fixed value or remove a header, the managed transforms with a fixed mapping,
+and Cloudflare-only products and settings (not migrated, with the reason). Add
+a host-scoped rule to its hosts' policies with `bpctl migrate policy`
+(`migration_add_to_policy`), a Rules Engine rule with `bpctl migrate rules`
+(`migration_add_to_rules_engine`, which keeps one template per host and its
+binding), and WAF steps after the drafted ones. It also starts this file for you: one item
 per unit in `coverage.json` and per switched-on setting, each with
 `"status": "todo"` and a `ref`. Replace every todo with your decision, keeping
 the `ref` — by editing the file or with `bpctl migrate update` /

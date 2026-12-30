@@ -119,13 +119,36 @@ def _records(root: Path, inv: dict) -> list:
     return [r for r in value if isinstance(r, dict)] if isinstance(value, list) else []
 
 
+_HOSTS_IN = re.compile(r'http\.host\s+(?:eq|==)\s+"([^"]+)"|http\.host\s+in\s+\{([^}]*)\}')
+
+
+def _client_cert_hosts(root: Path, inv: dict) -> set:
+    """Hosts a Cloudflare security rule lets in only with a verified client
+    certificate (cf.tls_client_auth…): mTLS enforced by a rule rather than by a
+    hostname association."""
+    from .check import _rules, section
+    out = set()
+    phases = inv.get("rulesets_by_phase") or {}
+    for phase in ("http_request_firewall_custom",):
+        if phase not in phases:
+            continue
+        for rule in _rules(section(root, {"x": phases[phase]}, "x")):
+            expr = str(rule.get("expression") or "")
+            if rule.get("enabled") is False or "cf.tls_client_auth" not in expr or \
+                    rule.get("action") not in ("block", "challenge", "js_challenge", "managed_challenge"):
+                continue
+            for one, many in _HOSTS_IN.findall(expr):
+                out |= {one.lower()} if one else {h.lower() for h in re.findall(r'"([^"]+)"', many)}
+    return out
+
+
 def _hold(host: str, rec: dict, root: Path, inv: dict, worker_mail: set):
     """(reason, why) when the playbook keeps this host off BytePlus by default."""
     from .check import section
     content = str(rec.get("content") or "").lower().rstrip(".")
     assoc = section(root, inv, "hostname_associations")
     mtls = set((assoc or {}).get("hostnames") or []) if isinstance(assoc, dict) else set()
-    if host in mtls:
+    if host in mtls or host in _client_cert_hosts(root, inv):
         return ("needs_person", "Cloudflare checks client certificates (mTLS) on this host, and BytePlus "
                 "can't verify certificates from Cloudflare's managed CA; creating the domain would open it "
                 "to everyone (mapping.md, Approximate). Its rules stay with it.")
@@ -387,6 +410,12 @@ def build(root: Path, inv: dict, zone: str, settings: dict, units: list) -> dict
                       "body": {"ProjectName": "", "ProjectFollow": 1, "TLSEnable": 0,
                                "TLSFieldsConfig": {"HeadersConfig": {"Enable": 0}}, "Domains": hosts}})
 
+    # Rules whose BytePlus form follows a fixed rule (redirects, header rules,
+    # managed headers) and Cloudflare-only features: decided the same way for
+    # every model (autorules.py).
+    from . import autorules
+    autorules.apply(root, inv, zone, units, settings, hosts, steps, payloads, decisions)
+
     # Report decisions for what these steps carry.
     policy_steps = [s["id"] for s in steps if s.get("action") == "CreateServiceTemplate"]
     https_steps = [s["id"] for s in steps if s["id"].startswith("h-")]
@@ -439,7 +468,7 @@ def build(root: Path, inv: dict, zone: str, settings: dict, units: list) -> dict
             sh = dict(tls_decision) if hsts.get("enabled") else {"status": "migrated", "steps": []}
             sh["steps"] = sorted(set(sh.get("steps", []) + (policy_steps if nosniff else [])))
             sh["byteplus"] = "; ".join(parts)
-            if hsts.get("preload"):
+            if hsts.get("preload") and sh.get("status") == "migrated":
                 sh.update(status="approximate", differs="BytePlus HSTS has no preload directive")
             fixed["security_header"] = sh
         if cache_level == "aggressive" and edge_ttl:
@@ -490,6 +519,16 @@ def _merge(base, add, key=None):
     return copy.deepcopy(add)
 
 
+def add_policy_field(body: dict, key: str, value, step_id: str) -> str:
+    """Add one delivery-policy field to a policy payload, as add_to_policy does;
+    returns the policy step's id, to cite."""
+    if key in HEADERS and isinstance(body.get(key), list) and isinstance(value, list):
+        body[key] = _merge_headers(key, body[key], value)
+    else:
+        body[key] = copy.deepcopy(value) if key in REPLACE or key not in body else _merge(body[key], value, key)
+    return step_id
+
+
 def add_to_policy(root: Path, hosts: list, fields: dict) -> dict:
     """Add policy fields to each named host's delivery policy payload.
 
@@ -525,11 +564,7 @@ def add_to_policy(root: Path, hosts: list, fields: dict) -> dict:
             raise ScaffoldError(f"{step['body_file']} is outside the plan folder")
         body = json.loads(path.read_text(encoding="utf-8"))
         for key, value in fields.items():
-            if key in HEADERS and isinstance(body.get(key), list) and isinstance(value, list):
-                body[key] = _merge_headers(key, body[key], value)
-            else:
-                body[key] = copy.deepcopy(value) if key in REPLACE or key not in body \
-                    else _merge(body[key], value, key)
+            add_policy_field(body, key, value, step["id"])
         path.write_text(json.dumps(body, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         done.append({"host": host, "file": f"plan/{step['body_file']}", "steps": [step["id"]]})
     if missing:
@@ -539,6 +574,128 @@ def add_to_policy(root: Path, hosts: list, fields: dict) -> dict:
     return {"ok": True, "updated": done,
             "steps": sorted({s for d in done for s in d["steps"]}),
             "next": "cite these step ids in the item's steps (migration_update)"}
+
+
+# ── a host's Rules Engine template ───────────────────────────────────────────
+
+MAX_RULES_PER_DOMAIN = 10   # BytePlus: QuotaExceeded.Domain.RuleCount past 10 (rule-engine.md)
+
+
+def _rule_top(host: str, subrules: list) -> dict:
+    return {"Desc": f"Cloudflare rules for {host}"[:100],
+            "IfBlock": {"Condition": {"IsGroup": False, "Condition": {"Object": "always"}}, "Actions": [],
+                        "SubRules": subrules},
+            "ElseBlock": {"Actions": [], "SubRules": []}}
+
+
+def _host_steps(steps: list, host: str):
+    """The host's delivery-policy step and the step that turns its HTTPS on."""
+    host = host.lower()
+    policy = next((s for s in steps if s.get("action") == "CreateServiceTemplate"
+                   and host in {str(h).lower() for h in s.get("hosts") or []}), None)
+    https = next((s for s in steps if s.get("action") == "UpdateTemplateDomain"
+                  and isinstance(s.get("body"), dict) and s["body"].get("HTTPSSwitch") == "on"
+                  and not s["body"].get("RuleTemplateIds")
+                  and host in _names(s["body"].get("Domains"))), None)
+    return policy, https
+
+
+def attach_rules(steps: list, payloads, host: str, zone: str, subrules: list) -> list:
+    """Add sub-rules to the host's one Rules Engine template, creating the
+    template, its lock and its binding the first time. `payloads` is a dict of
+    payload files (draft) or a callable pair (read, write) (the tool). The
+    binding repeats the host's HTTPS binding — UpdateTemplateDomain replaces the
+    whole binding, so leaving out the certificate would turn HTTPS off."""
+    if isinstance(payloads, dict):
+        read, write = payloads.get, payloads.__setitem__
+    else:
+        read, write = payloads
+    if not isinstance(subrules, list) or not subrules:
+        raise ScaffoldError("rules must be a non-empty list of Rules Engine sub-rules (shape in topic rule-engine)")
+    for rule in subrules:
+        actions = ((rule or {}).get("IfBlock") or {}).get("Actions") if isinstance(rule, dict) else None
+        if not isinstance(actions, list) or not actions:
+            raise ScaffoldError("each rule is a sub-rule object {Desc, IfBlock: {Condition, Actions: [...]}, "
+                                "ElseBlock} with at least one action (topic rule-engine)")
+    policy, https = _host_steps(steps, host)
+    if policy is None:
+        raise ScaffoldError(f"no delivery policy for {host} in this plan")
+    lab = str(policy["id"])[2:] if str(policy["id"]).startswith("p-") else _label(host, zone)
+    rid, rel = f"r-{lab}", f"payloads/r-{lab}.json"
+    ids = [rid, f"{rid}-lock", f"{rid}-bind"]
+    have = []
+    if any(s.get("id") == rid for s in steps):
+        body = read(rel) or {}
+        try:
+            have = json.loads(body.get("Rule") or "{}")["IfBlock"]["SubRules"]
+        except (ValueError, KeyError, TypeError):
+            have = []
+    if len(have) + len(subrules) > MAX_RULES_PER_DOMAIN:
+        raise ScaffoldError(f"{host} would have {len(have) + len(subrules)} Rules Engine rules; BytePlus takes "
+                            f"at most {MAX_RULES_PER_DOMAIN} per domain. Merge redirects that share a target "
+                            "pattern into one regex (topic rule-engine), or report the rest as not migrated")
+    rule = _rule_top(host, [*have, *copy.deepcopy(subrules)])
+    write(rel, {"Project": "default", "Title": f"rules-{_slug(host)}",
+                "Rule": json.dumps(rule, ensure_ascii=False, separators=(",", ":"))})
+    if have:
+        return ids
+    tid = f"{{{{{rid}.Result.TemplateId}}}}"
+    if https is not None:
+        bind = dict(copy.deepcopy(https["body"]), RuleTemplateIds=[tid])
+        after = [https["id"]]
+    else:
+        domain = next((s for s in steps if s.get("action") == "AddTemplateDomain"
+                       and str((s.get("body") or {}).get("Domain") or "").lower() == host.lower()), None)
+        bind = {"Domains": [host], "ServiceTemplateId": f"{{{{{policy['id']}.Result.TemplateId}}}}",
+                "RuleTemplateIds": [tid], "HTTPSSwitch": "off", "ServiceRegion": REGION}
+        after = [domain["id"]] if domain else []
+    steps += [
+        {"id": rid, "stage": "rules", "what": f"Create the Rules Engine rules for {host}", "hosts": [host],
+         "service": "cdn", "action": "CreateRuleEngineTemplate", "body_file": rel,
+         "readback": {"service": "cdn", "action": "DescribeRuleEngineTemplate", "body": {"TemplateId": tid}}},
+        {"id": f"{rid}-lock", "stage": "rules", "what": f"Lock {host}'s Rules Engine rules", "service": "cdn",
+         "action": "LockTemplate", "body": {"TemplateId": tid}},
+        {"id": f"{rid}-bind", "stage": "rules", "what": f"Attach the Rules Engine rules to {host}",
+         "hosts": [host], "service": "cdn", "action": "UpdateTemplateDomain", "body": bind,
+         **({"after": after} if after else {})},
+    ]
+    return ids
+
+
+def add_to_rules_engine(root: Path, hosts: list, rules: list) -> dict:
+    """The tool form of attach_rules: add sub-rules to each named host's Rules
+    Engine template in plan/, creating template, lock and binding once."""
+    if not isinstance(hosts, list) or not hosts:
+        raise ScaffoldError("hosts must be a non-empty list of host names")
+    steps_path = root / "plan" / "steps.json"
+    try:
+        plan = json.loads(steps_path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ScaffoldError("no plan/steps.json: run migration_draft first") from exc
+    plan_dir = (root / "plan").resolve()
+
+    def read(rel):
+        try:
+            return json.loads((plan_dir / rel).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def write(rel, body):
+        path = (plan_dir / rel).resolve()
+        if plan_dir not in path.parents:
+            raise ScaffoldError(f"{rel} is outside the plan folder")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(body, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    steps = plan.setdefault("steps", [])
+    zone = str(plan.get("zone") or root.name)
+    done = []
+    for host in hosts:
+        done += attach_rules(steps, (read, write), str(host), zone, rules)
+    steps_path.write_text(json.dumps(plan, indent=1, ensure_ascii=False), encoding="utf-8")
+    return {"ok": True, "steps": sorted(set(done)),
+            "next": "cite these step ids in the item's steps (migration_update); Rules Engine items are "
+                    "approximate"}
 
 
 MAX_STEPS_PER_CALL = 40

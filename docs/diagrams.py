@@ -84,7 +84,7 @@ def architecture(mode):
     cw, gap = 350, 15
     rows = [("Claude Code", ["plugin · /hellobp2 slash commands", "approval hook on every live change"]),
             ("Codex · Cursor · Gemini CLI", ["reads AGENTS.md", "runs bpctl in a shell"]),
-            ("Doubao Work · Claude Desktop", ["MCP connector, 20 tools", "skills served via hellobp_reference"])]
+            ("Doubao Work · Claude Desktop", ["MCP connector, 21 tools", "skills served via hellobp_reference"])]
     for i, (ti, rs) in enumerate(rows):
         card(s, 56 + i * (cw + gap), 222, cw, 82, ti, rs, t["agent"], t["agent_bg"])
     # hellobp panel

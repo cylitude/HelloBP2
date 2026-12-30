@@ -83,6 +83,8 @@ FLAG_SECTIONS = {
     "api_shield": lambda r: bool(r.get("operations_total") or r.get("operations")
                                  or (r.get("configuration") or {}).get("auth_id_characteristics")),
 }
+# List sections whose entries are named like a proxied host.
+OWN_REF = {"regional_hostnames": "regional_services"}
 # The same section under another name in an agent-written inventory.
 SECTION_ALIASES = {"regional_hostnames": ("regional_services",), "settings": ("zone_settings",)}
 # Cloudflare's default for each zone setting. A setting whose value differs
@@ -224,7 +226,12 @@ def coverage_units(root: Path) -> list:
             aliases = [_dig(row, f) for f in alias_fields]
             summary = " ".join(str(a) for a in aliases if a) or key
             aliases += [row.get(f) for f in ("description", "notes", "comment", "name") if isinstance(row.get(f), str)]
-            add(row.get(id_field) or aliases[0], label, f"{label}: {summary}", aliases=aliases,
+            ref = row.get(id_field) or aliases[0]
+            if key in OWN_REF:
+                # The same name as a proxied host: a ref of its own, so that citing
+                # the host doesn't count as reporting this product too.
+                ref, aliases = f"{OWN_REF[key]}:{ref}", [f"{OWN_REF[key]} {ref}"]
+            add(ref, label, f"{label}: {summary}", aliases=aliases,
                 action=row.get("mode") or row.get("action") or (row.get("actions") or [{}])[0].get("id")
                 if isinstance(row.get("actions"), list) else row.get("mode") or row.get("action"), key=key)
 
@@ -245,6 +252,8 @@ def coverage_units(root: Path) -> list:
                     add(h.get("id"), "managed header", f"managed header {h.get('id')}",
                         aliases=("managed_headers",), key="managed_headers")
     certs = section(root, inv, "client_certificates")
+    if isinstance(certs, dict):
+        certs = certs.get("client_certificates") or certs.get("result") or []
     if isinstance(certs, list) and certs:
         add("client_certificates", "product", f"mTLS: {len(certs)} client certificate(s)",
             aliases=("mtls",), key="client_certificates")
@@ -493,7 +502,7 @@ RULES_ENGINE_WRITES = ("CreateRuleEngineTemplate", "UpdateRuleEngineTemplate")
 # Cloudflare rule actions BytePlus always has a home for (a policy field or the Rules Engine).
 ALWAYS_MAPS = {"redirect": "RedirectionRewrite or the Rules Engine", "rewrite": "the header, URL or "
                "origin rewrite fields, or the Rules Engine", "route": "Origin / OriginHost / OriginRewrite",
-               "compress_response": "Compression"}
+               "compress_response": "Compression", "forwarding_url": "RedirectionRewrite or the Rules Engine"}
 CERT_BLOCKED = re.compile(r"\bCAA\b", re.I)
 NEEDS_CERT = re.compile(r"certificate", re.I)
 
@@ -532,13 +541,17 @@ def deferral_problems(items: list, units: list) -> list:
     rule_units = {u["ref"]: u for u in units if u.get("kind") == "rule"}
     rule_items = [i for i in items if any(str(r) in rule_units for r in i.get("cloudflare_refs") or [])]
     for item in rule_items:
-        if item.get("status") == "not_migrated" and item.get("reason") == "no_equivalent":
+        if item.get("status") == "not_migrated" and item.get("reason") in ("no_equivalent", "needs_person"):
             acts = {rule_units[str(r)].get("action") for r in item.get("cloudflare_refs") or []
                     if str(r) in rule_units} & set(ALWAYS_MAPS)
             for act in sorted(acts):
                 problems.append(f"{str(item.get('feature') or item.get('ref'))[:60]}: Cloudflare {act} rules "
                                 f"always have a BytePlus home ({ALWAYS_MAPS[act]}; topic migrate-mapping) — "
-                                "migrate it, or approximate it and say what differs")
+                                "migrate it, or approximate it and say what differs. A redirect the delivery "
+                                "policy can't match (a prefix, wildcard or whole host) goes in the host's Rules "
+                                "Engine template: migration_add_to_rules_engine (bpctl migrate rules). Only a "
+                                "target computed with functions (lower(), values from other fields) is "
+                                "not_migrated, reason out_of_scope: it needs custom code")
     security_units = {u["ref"]: u for u in units if u.get("kind") in RULE_KINDS}
     for item in items:
         if item.get("status") != "not_migrated" or item.get("reason") != "needs_person":
@@ -574,6 +587,64 @@ def deferral_problems(items: list, units: list) -> list:
                         "decision the customer must make (name it in why); a feature the playbook maps "
                         "migrates or is approximate, with its steps — checks to do after the run go in notes, "
                         "not in the status")
+    return problems
+
+
+def cloudflare_only_problems(items: list, units: list) -> list:
+    """A Cloudflare-only product or unsupported setting reported as moving.
+    The draft decides these (autorules.py); an item changed to migrated or
+    approximate claims something BytePlus can't do."""
+    from .autorules import CLOUDFLARE_ONLY, UNSUPPORTED_SETTINGS
+    only = {}
+    for unit in units:
+        section = str(unit.get("section") or "")
+        key = section[len("account_"):] if section.startswith("account_") else section
+        if unit.get("kind") == "setting" and unit["ref"] in UNSUPPORTED_SETTINGS:
+            only[unit["ref"]] = ("no_equivalent", UNSUPPORTED_SETTINGS[unit["ref"]])
+        elif key in CLOUDFLARE_ONLY and unit.get("kind") != "host":
+            only[unit["ref"]] = CLOUDFLARE_ONLY[key]
+    problems = []
+    for item in items:
+        ref = str(item.get("ref") or "")
+        if ref in only and item.get("status") in ("migrated", "approximate"):
+            reason, why = only[ref]
+            problems.append(f"{str(item.get('feature') or ref)[:60]}: {why}, so it is not_migrated (reason "
+                            f"{reason}), not {item['status']}. Set it back with migration_update "
+                            f'{{"ref": "{ref}", "status": "not_migrated", "reason": "{reason}"}}. What BytePlus '
+                            "does instead, if anything, goes in notes")
+    return problems
+
+
+def binding_problems(steps: list) -> list:
+    """UpdateTemplateDomain replaces a domain's whole binding: a Rules Engine
+    binding that leaves out the certificate turns HTTPS off, and a second
+    binding for the same domain drops the first one's templates."""
+    from .scaffold import _names
+    https_on, bound = set(), {}
+    for step in steps:
+        body = step.get("body") if isinstance(step.get("body"), dict) else {}
+        if step.get("action") != "UpdateTemplateDomain":
+            continue
+        for host in _names(body.get("Domains")):
+            if body.get("HTTPSSwitch") == "on":
+                https_on.add(host)
+            if body.get("RuleTemplateIds"):
+                bound.setdefault(host, []).append(step)
+    problems = []
+    for host, binds in sorted(bound.items()):
+        if len(binds) > 1:
+            problems.append(f"{host}: {len(binds)} steps bind Rules Engine templates "
+                            f"({', '.join(str(b.get('id')) for b in binds)}); each binding replaces the last, so "
+                            "only one would stay. Put every rule for a host in its one template with "
+                            "migration_add_to_rules_engine (bpctl migrate rules)")
+        for b in binds:
+            body = b.get("body") or {}
+            if host in https_on and not (body.get("HTTPSSwitch") == "on" and body.get("CertId")
+                                         and body.get("CipherTemplateId")):
+                problems.append(f"step {b.get('id')}: binds Rules Engine rules to {host} without its "
+                                "certificate, encryption policy and HTTPSSwitch on — UpdateTemplateDomain "
+                                "replaces the whole binding, so this would turn HTTPS off. Repeat the HTTPS "
+                                "step's fields, or use migration_add_to_rules_engine, which does")
     return problems
 
 
@@ -745,7 +816,9 @@ def check(root: Path, *, catalog=None) -> dict:
     if len(missing) > MAX_LISTED:
         errors.append(f"… and {len(missing) - MAX_LISTED} more not in the report (coverage.json)")
     errors += deferral_problems(items, units)
+    errors += cloudflare_only_problems(items, units)
     errors += held_host_problems(items, units, list(steps.values()))
+    errors += binding_problems(list(steps.values()))
     if not have_inventory:
         warnings.append("no inventory.json: coverage was not checked")
     else:

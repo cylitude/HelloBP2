@@ -30,6 +30,7 @@ primitives, from the `hellobp2` skill:
 bpctl migrate extract migration/<zone> --zone <zone>   # read the whole zone (reads only)
 bpctl migrate draft   migration/<zone>                 # write the fixed-rule plan; the rest is todo
 bpctl migrate policy  migration/<zone> --body-file F   # add a host's own rules to its delivery policy
+bpctl migrate rules   migration/<zone> --body-file F   # add rules to a host's Rules Engine template
 bpctl migrate check   migration/<zone>                 # what your plan still gets wrong
 bpctl migrate apply   migration/<zone>                 # check + preview the plan you wrote; --live runs it
 bpctl migrate report  migration/<zone>                 # report.html + report.md
@@ -38,7 +39,7 @@ bpctl call <service> <Action>                          # any BytePlus API action
 
 Read the migration folder (`inventory.json`, `raw/…`, `plan/…`) with the Read,
 Grep and Glob tools, and write plan files with Write or `bpctl migrate update`
-/ `steps` / `policy` — not with `cat`, `python3 -c` or `cd … &&` in a shell.
+/ `steps` / `policy` / `rules` — not with `cat`, `python3 -c` or `cd … &&` in a shell.
 Those aren't pre-approved, so each one stops the run for a permission prompt.
 
 A migration runs **straight through with two checkpoints**: the credentials
@@ -53,6 +54,7 @@ the connector's tools, and the same plan runner does the live work:
 | `bpctl migrate extract migration/<zone> --zone <zone>` | `migration_extract {zone}` |
 | `bpctl migrate draft migration/<zone>` | `migration_draft {zone}` |
 | `bpctl migrate policy migration/<zone> --body-file F` | `migration_add_to_policy {zone, hosts, fields}` |
+| `bpctl migrate rules migration/<zone> --body-file F` | `migration_add_to_rules_engine {zone, hosts, rules}` — creates, locks and binds the host's one template the first time |
 | reading `inventory.json`, `coverage.json`, `raw/…` | `migration_read {zone, path}` (no `path`: list the folder) |
 | deciding items in `plan/report.json` | `migration_update {zone, items: [{ref, status, byteplus, why, steps, …}]}` — a batch at a time |
 | `bpctl migrate steps migration/<zone> --body-file F` | `migration_add_steps {zone, steps, replace?}` — up to 40 new steps a call |
@@ -167,8 +169,15 @@ skill's gotchas, "Feature flags"). The extract saves the flags as
    rule the delivery policy can express goes into each of its hosts' policies
    with `bpctl migrate policy migration/<zone> --body-file rule.json`
    (`{"hosts": [...], "fields": {"RedirectionRewrite": …}}`) — it returns the
-   step ids to cite. Rules Engine and WAF rule steps go **after** the drafted
-   steps: add them with `bpctl migrate steps migration/<zone> --body-file
+   step ids to cite. A rule only the Rules Engine can express goes into the
+   host's one template with `bpctl migrate rules migration/<zone> --body-file
+   rules.json` (`{"hosts": [...], "rules": [sub-rule, ...]}`): the first call
+   for a host adds the create, lock and bind steps, and the binding repeats the
+   host's certificate so HTTPS stays on. **Leave the items the draft decided
+   (`decided_by: draft`) as they are** — the redirects and header rules it
+   could match exactly, managed headers, and the Cloudflare-only products and
+   settings; `check` refuses a Cloudflare-only item changed to migrated. WAF
+   rule steps go **after** the drafted steps: add them with `bpctl migrate steps migration/<zone> --body-file
    steps.json` (`{"steps": [...]}`, a batch at a time; `"replace": true`
    changes a step by id), laid out exactly as
    [plan-format.md](references/plan-format.md) describes — never rewrite
