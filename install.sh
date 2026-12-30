@@ -7,8 +7,9 @@
 #      Claude Code gets the hellobp2 plugin: both skills plus a hook that makes
 #      every real change (--live) wait for your approval.
 #
-# Everything points back into this checkout (Claude Code reads the plugin from
-# this folder), so `git pull` updates the install with no reinstall step.
+# bpctl and the agent context point back into this checkout. Claude Code keeps
+# its own copy of the plugin per version, so after `git pull` re-run this
+# script (and restart an MCP connector such as Doubao Work's).
 # Re-running this script is safe and idempotent.
 #
 # Usage:
@@ -417,6 +418,8 @@ say "                                  Cloudflare token, typed hidden, then chec
 say "  2. ${DIM}/hellobp2:assess <zone> <account>${RST}   in Claude Code: what would migrate (creates nothing)"
 say "  3. ${DIM}/hellobp2:migrate <zone> <account>${RST}  the whole migration, one approval, then report.html"
 say ""
+say "Doubao Work and other MCP apps: ${DIM}bpctl setup --connector <account>${RST} prints the"
+say "  connector's fields to copy, and ready-made prompts (see DOUBAO.md)."
 say "Other agents: \"Use HelloBP to migrate <zone> to BytePlus with account <account>.\""
 say "Check: ${DIM}bpctl --version${RST} → bpctl 2.5.8"
 say ""

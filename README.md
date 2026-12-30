@@ -491,7 +491,7 @@ bpctl migrate report migration/example.com
 | **Report** | `report.html` + `report.md`: migrated, approximate, not migrated with the reason, and the BytePlus features to request |
 | **Agents** | Claude Code plugin with 8 slash commands; `AGENTS.md` for any other agent; `bpctl mcp` for MCP clients (see `DOUBAO.md`) |
 | **Guardrails** | Preview by default, approval hook, read-only switch, two-step confirmed writes over MCP, audit log |
-| **Tests** | 302, including signature parity with the official SDK for all five services |
+| **Tests** | 303, including signature parity with the official SDK for all five services |
 
 **Scope.** HelloBP migrates **configuration**, 1:1 wherever BytePlus allows it.
 DNS stays on Cloudflare, and traffic only moves when the customer changes it.
@@ -565,7 +565,7 @@ HelloBP2/
 ├── skills/
 │   ├── hellobp2/              BytePlus: SKILL.md, references/, scripts/bpctl
 │   └── hellobp2-migrate/      Cloudflare → BytePlus playbooks — no code
-└── tests/                     302 tests, incl. signature parity with the SDK
+└── tests/                     303 tests, incl. signature parity with the SDK
 ```
 
 </details>
